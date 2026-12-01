@@ -6,7 +6,6 @@
 #include "Abilities/Tasks/AbilityTask_WaitInputPress.h"
 #include "Abilities/Tasks/AbilityTask_PlayMontageAndWait.h"
 #include "ExtractGameCharacter/ExtraPlayerCharacter.h"
-#include "ExtractGameCharacter/ExtraGameAnimInstance.h"
 #include "ExtractGameCharacter/GAS/ExtraAbilitySystemComponent.h"
 #include "ExtractGameCharacter/UExtraAbilitySystemStatic.h"
 #include "GameFramework/Character.h"
@@ -335,7 +334,7 @@ void UGA_Evade::OnEvadeToSprint(FGameplayEventData EventData)
 	{
 		return;
 	}
-	
+
 	//此AN标记动画帧之后，移动输入可以打断Montage直接结束GA，并且将Sprint标志位置为true
 	if (PlayerChar->HasMoveInput())
 	{
@@ -504,20 +503,13 @@ void UGA_Evade::PollMoveInputForSprint()
 
 	GetWorld()->GetTimerManager().ClearTimer(InputPollTimer);
 	bTransitionedToSprint = true;
+	
+	PlayerChar->Server_EnterSprint();
 
-	// 玩家按住移动进入冲刺：置冲刺模式（物理提速）+ 放行 ABP Sprint 过渡 + 用目标速度喂一帧避免截断后塌速
-	PlayerChar->SetSprinting(true);
-	if (UExtraGameAnimInstance* GameAI = Cast<UExtraGameAnimInstance>(PlayerChar->GetMesh()->GetAnimInstance()))
+	if (UExtraAbilitySystemComponent* ExtraASC = Cast<UExtraAbilitySystemComponent>(GetAbilitySystemComponentFromActorInfo()))
 	{
-		GameAI->bEvadeToSprint = true;
+		ExtraASC->StopMontageIfCurrent(*CurrentPlayingMontage, CurrentPlayingMontage->BlendOut.GetBlendTime());
 	}
-	const FVector SprintDir = PlayerChar->GetInputDirection();
-	if (!SprintDir.IsNearlyZero())
-	{
-		PlayerChar->SprintTransitionVelocity = SprintDir * PlayerChar->SprintSpeed;
-	}
-
-	AnimInst->Montage_StopWithBlendOut(CurrentPlayingMontage->BlendOut, CurrentPlayingMontage);
 }
 
 void UGA_Evade::EndAbility(const FGameplayAbilitySpecHandle Handle, const FGameplayAbilityActorInfo* ActorInfo,

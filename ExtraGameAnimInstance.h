@@ -92,13 +92,9 @@ public:
 	UPROPERTY(BlueprintReadOnly, Category="Locomotion")
 	bool bHasMoveInputCached = false;
 	
-	// GA_Evade 确认可衔接冲刺、截断蒙太奇时置 true，ABP 据此进入 Sprint State；离开 Sprint 时经 OnSprintStateLeft 复位
+	//进入Sprint状态机的过渡条件判断标志
 	UPROPERTY(BlueprintReadOnly, Category="Locomotion|Sprint")
 	bool bEvadeToSprint = false;
-
-	// AnimBP 退出 Sprint 状态时调用
-	UFUNCTION(BlueprintCallable, meta=(BlueprintThreadSafe))
-	void OnSprintStateLeft(); 
 	
 	// ── Idle Action 系统 ─────────────────────────────────────────
 	

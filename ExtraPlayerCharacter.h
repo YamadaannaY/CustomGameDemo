@@ -22,6 +22,18 @@ enum class EMoveReleaseAction : uint8
 	StopRight,      // 跑步停步（右脚）
 	StopWalkLeft,   // 走路停步（左脚）
 	StopWalkRight,  // 走路停步（右脚）
+	StopSprintLeft, // 冲刺停步（左脚）
+	StopSprintRight,// 冲刺停步（右脚）
+};
+
+// 停步 Montage 所属步态。松手瞬间锁定：长按停步要等下一个 FootPlant 才起播，
+// 那时 bIsSprinting 已被清掉，无法再用当前状态反推。
+UENUM()
+enum class EStopMontageGait : uint8
+{
+	Run,
+	Walk,
+	Sprint
 };
 
 UCLASS()
@@ -50,8 +62,23 @@ public:
 
 	bool GetWalkMode() const { return  bWalkMode; }
 
-	// 冲刺模式开关：GA_Evade 截断蒙太奇进入冲刺时置 true；AnimInstance 离开 Sprint 状态经 OnSprintStateLeft 复位
-	void SetSprinting(bool bSprinting) { bIsSprinting = bSprinting; }
+	// 是否处于冲刺
+	FORCEINLINE bool IsSprinting() const { return bIsSprinting; }
+
+	// 松手瞬间锁定的停步步态，AnimInstance 在 FootPlant 时取用
+	FORCEINLINE EStopMontageGait GetPendingStopGait() const { return PendingStopGait; }
+
+	// 冲刺模式开关：权威端部分GA_Evade进入冲刺时置 true，
+	// 松手瞬间 Server_SetMoveInputState 置 false；客户端/模拟端不做本地写入。
+	// bIsSprinting 复制到所有端，OnRep 里同步 AnimInstance 的 Sprint 闸门
+	void SetSprinting(bool bSprinting)
+	{
+		if (!HasAuthority())
+		{
+			return;
+		}
+		bIsSprinting = bSprinting;
+	}
 
 	FORCEINLINE bool HasMoveInput() const { return bHasMoveInput; }
 
@@ -122,12 +149,20 @@ public:
 	UPROPERTY(EditDefaultsOnly, Category="Movement|Sprint", meta=(ClampMin="0.0"))
 	float SprintSpeed = 800.f;
 	
-	// 停步起播入口：按本端走/跑模式选对应资产，客户端在 FootPlant 时把本地模式一并告诉服务器
-	void PlayStopMontageForMode(bool bLeft, bool bInWalkMode);
+	// 停步起播入口：按松手瞬间锁定的步态选对应资产，客户端在 FootPlant 时把步态一并告诉服务器
+	// bLeft : 左右停步
+	// Gait : 哪个步态的停步动画
+	void PlayStopMontageForMode(bool bLeft, EStopMontageGait Gait);
 
 	//RPC发给服务端让它也播相同的停步动画，只慢一个发送时间
 	UFUNCTION(Server, Reliable)
-	void Server_NotifyStopMontagePlayed(bool bLeft, bool bInWalkMode);
+	void Server_NotifyStopMontagePlayed(bool bLeft, EStopMontageGait Gait);
+
+	// 客户端确认可进入冲刺时上行：服务端权威置位后复制给所有端。
+	// 不能依赖预测机制下服务端自己的 EvadeToSprint 通知，因为客户端先触发并截断蒙太奇的停止GA会先复制到服务端
+	// 服务端 GA 与 对应AN任务回调结束，AN 触发时已无人接收。
+	UFUNCTION(Server, Reliable)
+	void Server_EnterSprint();
 
 	// 持续按住攻击键的标记RPC发送
 	UFUNCTION(Server, Reliable)
@@ -221,6 +256,16 @@ private:
 	UPROPERTY(EditDefaultsOnly, Category="Animation|Stop")
 	UAnimMontage* RightWalkStopMontage;
 
+	// 冲刺长按停步：与 Run/Walk 走同一条 RequestStop → FootPlant → PlayStopMontageForMode 路径
+	UPROPERTY(EditDefaultsOnly, Category="Animation|Stop")
+	UAnimMontage* LeftSprintStopMontage;
+
+	UPROPERTY(EditDefaultsOnly, Category="Animation|Stop")
+	UAnimMontage* RightSprintStopMontage;
+
+	// 松手瞬间锁定的停步步态（仅本地用，不复制；服务器通过 Server_NotifyStopMontagePlayed 收到同一值）
+	EStopMontageGait PendingStopGait = EStopMontageGait::Run;
+
 	UPROPERTY(EditDefaultsOnly, Category="Animation|Turn")
 	UAnimMontage* TurnLeft90Montage;
 
@@ -305,9 +350,6 @@ private:
 	UFUNCTION(Server, Reliable)
 	void Server_SendInputDirection(FVector InputDir);
 
-	// 由 GA_Evade 截断蒙太奇时设置，下一帧写入 Velocity 以保持冲刺速度（仅当前帧有效）
-	FVector SprintTransitionVelocity = FVector::ZeroVector;
-
 	// 上一帧 RepRootMotion 是否处于播放中：模拟代理用它检测服务器是否执行了对停步动画的停播操作
 	bool bWasRepRootMotionActive = false;
 
@@ -351,7 +393,12 @@ private:
 	
 	float MoveInputStartTime = 0.f;
 
+	// 冲刺状态：由权威端置位，复制到所有端驱动 ABP 的 Sprint；OnRep 同步 AnimInstance 的 bEvadeToSprint
+	UPROPERTY(ReplicatedUsing = OnRep_IsSprinting)
 	bool bIsSprinting = false;
+
+	UFUNCTION()
+	void OnRep_IsSprinting() const;
 	
 	// 本次按下发生在停步管线中：按下时立即取消停步并恢复输入
 	bool bResumedFromStop = false;

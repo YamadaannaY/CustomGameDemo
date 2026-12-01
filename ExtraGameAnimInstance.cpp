@@ -17,12 +17,13 @@ void UExtraGameAnimInstance::OnFootPlantNotify(EFootPlant Foot)
 	{
 		const bool bLeft = (Foot == EFootPlant::Left);
 
-		// Run/Walk 走同一条停步路径，由模式选择对应的 Stop Montage
-		OwnerCharacter->PlayStopMontageForMode(bLeft, bWalkMode);
+		// Run/Walk/Sprint 走同一条停步路径，由松手瞬间锁定的步态选对应的 Stop Montage
+		const EStopMontageGait Gait = OwnerCharacter->GetPendingStopGait();
+		OwnerCharacter->PlayStopMontageForMode(bLeft, Gait);
 
-		// 通知服务器在同一瞬间起播，并把走/跑模式一起带过去，保证两端选同一份资产。
+		// 通知服务器在同一瞬间起播，并把步态一起带过去，保证两端选同一份资产。
 		// 服务器若也等它自己的落脚点，两端起播时刻的相位差会放大成 RootMotion 位移分歧 → 被位置校验持续纠正 → 本地客户端抖动。
-		OwnerCharacter->Server_NotifyStopMontagePlayed(bLeft, bWalkMode);
+		OwnerCharacter->Server_NotifyStopMontagePlayed(bLeft, Gait);
 	}
 	
 	//停步逻辑结束，重置相关变量
@@ -51,15 +52,6 @@ void UExtraGameAnimInstance::SetStopRequest(bool bRequested)
 	}
 }
 
-void UExtraGameAnimInstance::OnSprintStateLeft()
-{
-	bEvadeToSprint = false;
-	if (OwnerCharacter)
-	{
-		OwnerCharacter->SetSprinting(false);
-	}
-}
-
 void UExtraGameAnimInstance::NativeInitializeAnimation()
 {
 	Super::NativeInitializeAnimation();
@@ -78,7 +70,7 @@ void UExtraGameAnimInstance::NativeUpdateAnimation(float DeltaSeconds)
 	if (OwnerMovementComp)
 	{
 		// JumpCurrentCount 是 ACharacter 的非复制成员（模拟代理上恒为 0），改用角色上复制来的滞空状态；
-		// 但那份复制值要晚一个 RTT 才到，模拟代理在起跳瞬间会把它误判成「掉落」，
+		// 但那份复制值要晚一个 RTT 才到，模拟代理在起跳瞬间会把它误判成掉落
 		// 上升段（Velocity.Z > 0）本端即可判定，用它兜底
 		const bool bJumpingAirborne = OwnerCharacter->IsJumping() || OwnerMovementComp->Velocity.Z > 0.f;
 		bisFalling=OwnerMovementComp->IsFalling() && !bJumpingAirborne ;
@@ -118,13 +110,6 @@ void UExtraGameAnimInstance::NativeUpdateAnimation(float DeltaSeconds)
 		{
 			CacheVelocity = OwnerCharacter->GetVelocity();
 			GroundSpeed = CacheVelocity.Size2D();
-		}
-		//停步且Sprint
-		else if (bEvadeToSprint)
-		{
-			CacheVelocity = OwnerCharacter->GetVelocity();
-			GroundSpeed = CacheVelocity.Size2D();
-			bEvadeToSprint = false;
 		}
 	}
 
@@ -192,7 +177,7 @@ void UExtraGameAnimInstance::UpdateIdleActionSystem(float DeltaSeconds)
 {
 	if (bIsMoving || bisFalling || bisJumping)
 	{
-		IdlePhaseTimer = 0.f;
+			IdlePhaseTimer = 0.f;
 		IdleActionIndex = 0;
 		CurrentIdleActionSequence = nullptr;
 		return;
