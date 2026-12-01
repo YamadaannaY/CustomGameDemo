@@ -145,7 +145,7 @@ private:
 	void SetStopRequest(bool bRequested);
 
 	float Acceleration =0 ;
-
+	
 	bool bWalkMode = false;
 	
 	bool bisFalling;

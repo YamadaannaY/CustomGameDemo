@@ -80,6 +80,13 @@ public:
 		bIsSprinting = bSprinting;
 	}
 
+	// 进入冲刺（权威端）：置位并开启确认窗口计时。
+	// 窗口内闪避触发键松开，到时自动退出冲刺回 jogging；持续按住则保留冲刺。
+	void BeginSprint();
+
+	// 退出冲刺（权威端清计时与复制值，各端清 AnimInstance 闸门）
+	void EndSprint();
+
 	FORCEINLINE bool HasMoveInput() const { return bHasMoveInput; }
 
 	// 是否处于跳跃滞空（动画层区分「起跳」与「掉落」用；各端均可读的复制值）
@@ -158,11 +165,15 @@ public:
 	UFUNCTION(Server, Reliable)
 	void Server_NotifyStopMontagePlayed(bool bLeft, EStopMontageGait Gait);
 
-	// 客户端确认可进入冲刺时上行：服务端权威置位后复制给所有端。
-	// 不能依赖预测机制下服务端自己的 EvadeToSprint 通知，因为客户端先触发并截断蒙太奇的停止GA会先复制到服务端
-	// 服务端 GA 与 对应AN任务回调结束，AN 触发时已无人接收。
+	// 客户端确认可进入冲刺时上行：服务端权威置位并开启确认窗口，再复制给所有端。
+	// 不能只依赖服务端自己的闪避转冲刺动画事件：客户端先触发并截断蒙太奇，
+	// 停止会先复制到服务端，服务端 GA 与其事件监听已结束，事件到时无人接收。
 	UFUNCTION(Server, Reliable)
-	void Server_EnterSprint();
+	void Server_BeginSprint();
+
+	// 闪避触发键按下/松开上行：权威端据此判断冲刺确认窗口内是否持续按住
+	UFUNCTION(Server, Reliable)
+	void Server_SetDodgeKeyHeld(bool bHeld);
 
 	// 持续按住攻击键的标记RPC发送
 	UFUNCTION(Server, Reliable)
@@ -206,9 +217,6 @@ private:
 
 	UPROPERTY(EditDefaultsOnly,Category="Input")
 	UInputAction* LookAction ;
-
-	UPROPERTY(EditDefaultsOnly,Category="Input")
-	UInputAction* SprintAction ;
 
 	UPROPERTY(EditDefaultsOnly,Category="Input")
 	UInputAction* CameraZoomInputAction;
@@ -328,6 +336,7 @@ private:
 	void OnSkillCompleted(const FInputActionValue& InputActionValue);
 	void OnUltimateStarted(const FInputActionValue& InputActionValue);
 	void OnDodgeStarted(const FInputActionValue& InputActionValue);
+	void OnDodgeCompleted(const FInputActionValue& InputActionValue);
 
 	// 按住达到重击阈值时回调：进入长按状态，若段数已满则立即触发重击
 	void OnReachHeavyThreshold();
@@ -399,6 +408,20 @@ private:
 
 	UFUNCTION()
 	void OnRep_IsSprinting() const;
+
+	// 冲刺确认窗口（秒）：进入冲刺后需持续按住闪避触发键，否则到点退出冲刺
+	UPROPERTY(EditDefaultsOnly, Category="Movement|Sprint", meta=(ClampMin="0.0"))
+	float SprintHoldWindow = 1.5f;
+
+	// 闪避触发键是否仍按住（权威端状态，由 Server_SetDodgeKeyHeld 更新）
+	bool bDodgeKeyHeld = false;
+
+	// 本轮冲刺确认失败：进入时没按住，或窗口内松开过 → 到点退出冲刺
+	bool bSprintConfirmFailed = false;
+
+	FTimerHandle SprintConfirmTimerHandle;
+
+	void OnSprintConfirmExpired();
 	
 	// 本次按下发生在停步管线中：按下时立即取消停步并恢复输入
 	bool bResumedFromStop = false;

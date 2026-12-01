@@ -70,11 +70,8 @@ void AExtraPlayerCharacter::Server_SetMoveInputState_Implementation(bool bNewHas
 
 	if (!bNewHasMoveInput)
 	{
-		SetSprinting(false);
-		if (AI)
-		{
-			AI->bEvadeToSprint = false;
-		}
+		// 服务端不经过 StopMoveInput：松手时在这里复位冲刺并清确认窗口，随复制带给模拟端
+		EndSprint();
 	}
 
 	if (bNewHasMoveInput)
@@ -212,12 +209,59 @@ void AExtraPlayerCharacter::OnRep_RepActionSerial()
 	PlayProxyAction(RepPendingAction);
 }
 
-void AExtraPlayerCharacter::Server_EnterSprint_Implementation()
+void AExtraPlayerCharacter::Server_BeginSprint_Implementation()
 {
+	BeginSprint();
+}
+
+void AExtraPlayerCharacter::BeginSprint()
+{
+	if (!HasAuthority())
+	{
+		return;
+	}
+
 	SetSprinting(true);
 	if (UExtraGameAnimInstance* AI = Cast<UExtraGameAnimInstance>(GetMesh() ? GetMesh()->GetAnimInstance() : nullptr))
 	{
 		AI->bEvadeToSprint = true;
+	}
+
+	// 冲刺确认窗口：进入瞬间没按住闪避触发键（点按闪避）也视为未确认，
+	// 到点时仍持续按住才保留冲刺。
+	bSprintConfirmFailed = !bDodgeKeyHeld;
+	GetWorldTimerManager().SetTimer(SprintConfirmTimerHandle, this, &ThisClass::OnSprintConfirmExpired, SprintHoldWindow, false);
+}
+
+void AExtraPlayerCharacter::EndSprint()
+{
+	GetWorldTimerManager().ClearTimer(SprintConfirmTimerHandle);
+	SetSprinting(false);
+
+	// 闸门各端都要清：客户端本地立即放行 ABP，不必等 bIsSprinting 复制
+	if (UExtraGameAnimInstance* AI = Cast<UExtraGameAnimInstance>(GetMesh() ? GetMesh()->GetAnimInstance() : nullptr))
+	{
+		AI->bEvadeToSprint = false;
+	}
+}
+
+void AExtraPlayerCharacter::OnSprintConfirmExpired()
+{
+	// 未确认（进入时没按住，或窗口内松开过）→ 回到 jogging；确认成功则保留冲刺
+	if (bSprintConfirmFailed)
+	{
+		EndSprint();
+	}
+}
+
+void AExtraPlayerCharacter::Server_SetDodgeKeyHeld_Implementation(bool bHeld)
+{
+	bDodgeKeyHeld = bHeld;
+
+	// 冲刺确认窗口内（含已进入冲刺）松开 → 本轮不进入永久冲刺
+	if (!bHeld && (bIsSprinting || GetWorldTimerManager().IsTimerActive(SprintConfirmTimerHandle)))
+	{
+		bSprintConfirmFailed = true;
 	}
 }
 
@@ -360,6 +404,7 @@ void AExtraPlayerCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInp
 		InputComp->BindAction(SkillAction, ETriggerEvent::Completed, this, &ThisClass::OnSkillCompleted);
 		InputComp->BindAction(UltimateAction, ETriggerEvent::Started, this, &ThisClass::OnUltimateStarted);
 		InputComp->BindAction(DodgeAction, ETriggerEvent::Started, this, &ThisClass::OnDodgeStarted);
+		InputComp->BindAction(DodgeAction, ETriggerEvent::Completed, this, &ThisClass::OnDodgeCompleted);
 	}
 
 }
@@ -471,12 +516,8 @@ void AExtraPlayerCharacter::StopMoveInput(const FInputActionValue& InputActionVa
 	bHasMoveInput = false;
 
 	// 撤销 Sprint 进入闸门，防止「截断瞬间松手 → 之后普通跑动误进 Sprint」；
-	// 冲刺速度只由权威端清（Server_SetMoveInputState → 复制），这里的 SetSprinting 在客户端是 no-op
-	SetSprinting(false);
-	if (UExtraGameAnimInstance* AI = Cast<UExtraGameAnimInstance>(GetMesh()->GetAnimInstance()))
-	{
-		AI->bEvadeToSprint = false;
-	}
+	// 冲刺速度只由权威端清（Server_SetMoveInputState → 复制），客户端的 SetSprinting 是 no-op
+	EndSprint();
 
 	ForwardDirectionInput = 0.f;
 	RightDirectionInput = 0.f;
@@ -858,7 +899,8 @@ void AExtraPlayerCharacter::PlayTurnMontage(bool bTurnLeft)
 
 void AExtraPlayerCharacter::PlayStopMontageForMode(bool bLeft, EStopMontageGait Gait)
 {
-	UAnimMontage* MontageToPlay = nullptr;
+	UAnimMontage* MontageToPlay ;
+	
 	switch (Gait)
 	{
 	case EStopMontageGait::Walk:
@@ -1106,8 +1148,16 @@ void AExtraPlayerCharacter::OnUltimateStarted(const FInputActionValue& InputActi
 
 void AExtraPlayerCharacter::OnDodgeStarted(const FInputActionValue& InputActionValue)
 {
+	// 记录闪避触发键按下：进入冲刺后需持续按住才算确认
+	Server_SetDodgeKeyHeld(true);
+
 	if (AbilitySystemComponent)
 	{
 		AbilitySystemComponent->AbilityInputTagPressed(UUExtraAbilitySystemStatic::GetDodgeInputTag());
 	}
+}
+
+void AExtraPlayerCharacter::OnDodgeCompleted(const FInputActionValue& InputActionValue)
+{
+	Server_SetDodgeKeyHeld(false);
 }

@@ -155,13 +155,13 @@ private:
 	FTimerHandle EvadeFacingTimer;
 	float EvadeBaseYaw = 0.f;
 	float CurrentEvadeFacingOffset = 0.f;
-	bool bTransitionedToSprint = false;
+	bool bSprintStarted = false;
 	bool bIsPollingForInput = false;
 
 	// 本次激活已发生的闪避次数（每重播一次 +1，达到 MaxDodgeCount 后不再响应）
 	int32 DodgeCount = 0;
-	// EvadeToSprint 通知已触发：此动画帧开始不再响应再次闪避
-	bool bEvadeToSprintTriggered = false;
+	// 闪避转冲刺的通知已触发：此后不再响应再次闪避
+	bool bSprintNotifyFired = false;
 	
 	UPROPERTY(EditDefaultsOnly, Category="Cooldown")
 	TSubclassOf<UGameplayEffect> MaxDodgeTriggerCooldownEffect;

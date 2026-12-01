@@ -52,9 +52,9 @@ void UGA_Evade::ActivateAbility(const FGameplayAbilitySpecHandle Handle, const F
 	AExtraPlayerCharacter* PlayerChar = Cast<AExtraPlayerCharacter>(AvatarChar);
 
 	//init
-	bTransitionedToSprint = false;
+	bSprintStarted = false;
 	bIsPollingForInput = false;
-	bEvadeToSprintTriggered = false;
+	bSprintNotifyFired = false;
 	bInLanding = false;
 	bAirborne == true ? DodgeCount = 2 : DodgeCount = 1;
 	CurrentEvadeFacingOffset = 0.f;
@@ -212,7 +212,7 @@ void UGA_Evade::HandleDodgeInputPress(float TimeWaited)
 	SetupWaitDodgeInputPress();
 
 	// 仅在第0帧~EvadeToSprint 通知期间响应，且次数未用尽
-	if (bEvadeToSprintTriggered || DodgeCount >= MaxDodgeCount)
+	if (bSprintNotifyFired || DodgeCount >= MaxDodgeCount)
 	{
 		return;
 	}
@@ -322,9 +322,9 @@ void UGA_Evade::OnEvadeToSprint(FGameplayEventData EventData)
 	GetWorld()->GetTimerManager().ClearTimer(EvadeFacingTimer);
 
 	// EvadeToSprint 通知之后不再响应再次闪避
-	bEvadeToSprintTriggered = true;
+	bSprintNotifyFired = true;
 
-	if (bTransitionedToSprint || bIsPollingForInput)
+	if (bSprintStarted || bIsPollingForInput)
 	{
 		return;
 	}
@@ -431,7 +431,7 @@ void UGA_Evade::EnterLandPhase()
 	ClearAirLandDetection();
 
 	// 落地即结束Evade：不再响应二次闪避、移动打断与朝向微调
-	bEvadeToSprintTriggered = true;
+	bSprintNotifyFired = true;
 	bPlayingForwardEvade = false;
 	if (UWorld* World = GetWorld())
 	{
@@ -502,9 +502,9 @@ void UGA_Evade::PollMoveInputForSprint()
 	}
 
 	GetWorld()->GetTimerManager().ClearTimer(InputPollTimer);
-	bTransitionedToSprint = true;
+	bSprintStarted = true;
 	
-	PlayerChar->Server_EnterSprint();
+	PlayerChar->Server_BeginSprint();
 
 	if (UExtraAbilitySystemComponent* ExtraASC = Cast<UExtraAbilitySystemComponent>(GetAbilitySystemComponentFromActorInfo()))
 	{
