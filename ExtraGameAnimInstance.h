@@ -36,6 +36,9 @@ class EXTRACTGAMECHARACTER_API UExtraGameAnimInstance : public UAnimInstance
 public:
 	//记录停步之后第一次落脚，基于这个落脚点进入左右停步State
 	void OnFootPlantNotify(EFootPlant Foot);
+
+	// 最近一次 FootPlant 的左右脚缓存：起跳/冲刺停步不等下一个落脚点，立即选段
+	FORCEINLINE bool WasLeftFootPlanted() const { return bLastFootLeft; }
 	
 	virtual void NativeInitializeAnimation() override;
 	virtual void NativeUpdateAnimation(float DeltaSeconds) override;
@@ -147,6 +150,9 @@ private:
 	float Acceleration =0 ;
 	
 	bool bWalkMode = false;
+
+	// 最近一次落地的左右脚（起跳选段用）
+	bool bLastFootLeft = true;
 	
 	bool bisFalling;
 	bool bisJumping;

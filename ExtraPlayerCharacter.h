@@ -24,6 +24,10 @@ enum class EMoveReleaseAction : uint8
 	StopWalkRight,  // 走路停步（右脚）
 	StopSprintLeft, // 冲刺停步（左脚）
 	StopSprintRight,// 冲刺停步（右脚）
+
+	// 起跳选段：经 RepPendingAction 通道同步给模拟端（与停步动作共用一条复制通道）
+	JumpLeft,
+	JumpRight,
 };
 
 // 停步 Montage 所属步态。松手瞬间锁定：长按停步要等下一个 FootPlant 才起播，
@@ -99,7 +103,7 @@ public:
 
 	// 短按/长按分界（秒）：idle 松手结算时，短于它走急停/转身，长于它走停步。
 	// 停步管线中的新按下会立即取消停步、恢复输入，不受这个阈值限制
-	UPROPERTY(EditDefaultsOnly, Category="Movement|Stop", meta=(ClampMin="0.0"))
+	UPROPERTY(EditDefaultsOnly, Category="Project Custom|Movement|Stop", meta=(ClampMin="0.0"))
 	float MoveHoldResumeTime = 0.2f;
 
 	// 锁定/解锁移动输入
@@ -145,15 +149,15 @@ public:
 
 	
 	//Walk模式最大速度
-	UPROPERTY(EditDefaultsOnly, Category="Movement", meta=(ClampMin="0.0"))
+	UPROPERTY(EditDefaultsOnly, Category="Project Custom|Movement", meta=(ClampMin="0.0"))
 	float WalkSpeed = 250.f;
 
 	//Run模式最大速度
-	UPROPERTY(EditDefaultsOnly, Category="Movement", meta=(ClampMin="0.0"))
+	UPROPERTY(EditDefaultsOnly, Category="Project Custom|Movement", meta=(ClampMin="0.0"))
 	float RunSpeed = 600.f;
 	
 	//Sprint（冲刺）最高速度，物理 MaxWalkSpeed 与动画 PlayRate 归一统一引用此值
-	UPROPERTY(EditDefaultsOnly, Category="Movement|Sprint", meta=(ClampMin="0.0"))
+	UPROPERTY(EditDefaultsOnly, Category="Project Custom|Movement|Sprint", meta=(ClampMin="0.0"))
 	float SprintSpeed = 800.f;
 	
 	// 停步起播入口：按松手瞬间锁定的步态选对应资产，客户端在 FootPlant 时把步态一并告诉服务器
@@ -164,6 +168,19 @@ public:
 	//RPC发给服务端让它也播相同的停步动画，只慢一个发送时间
 	UFUNCTION(Server, Reliable)
 	void Server_NotifyStopMontagePlayed(bool bLeft, EStopMontageGait Gait);
+
+	// 起跳起播入口：按最近落地的脚选段，不等下一个 FootPlant
+	void PlayJumpMontage(bool bLeft);
+
+	// 是否为起跳 Montage：移动组件据此在跳跃期间放行移动输入转向
+	FORCEINLINE bool IsJumpTakeoffMontage(const UAnimMontage* Montage) const
+	{
+		return Montage && (Montage == LeftJumpMontage || Montage == RightJumpMontage);
+	}
+
+	// 起跳选段同步给服务端与模拟端（与停步共用 RepPendingAction 通道）
+	UFUNCTION(Server, Reliable)
+	void Server_NotifyJumpMontagePlayed(bool bLeft);
 
 	// 客户端确认可进入冲刺时上行：服务端权威置位并开启确认窗口，再复制给所有端。
 	// 不能只依赖服务端自己的闪避转冲刺动画事件：客户端先触发并截断蒙太奇，
@@ -192,112 +209,113 @@ public:
 	// 停步/转身 Montage 是否正在播
 	bool IsStopMontagePlaying() const;
 private:
-	UPROPERTY(VisibleDefaultsOnly,Category="View")
+	UPROPERTY(VisibleDefaultsOnly,Category="Project Custom|View")
 	USpringArmComponent* CamBoom;
 
-	UPROPERTY(VisibleDefaultsOnly,Category="View")
+	UPROPERTY(VisibleDefaultsOnly,Category="Project Custom|View")
 	UCameraComponent* ViewCam;
 
 	// 战斗相机组件：接收 Montage 相机请求，逐帧解算写入 SpringArm/Camera 进行摄像机更新
-	UPROPERTY(VisibleDefaultsOnly,Category="View")
+	UPROPERTY(VisibleDefaultsOnly,Category="Project Custom|View")
 	class UCombatCameraComponent* CombatCameraComp;
 
 	// 自动锁定最近敌方单位组件（本地检测）
-	UPROPERTY(VisibleDefaultsOnly, Category = "LockOn")
+	UPROPERTY(VisibleDefaultsOnly, Category = "Project Custom|LockOn")
 	class ULockOnComponent* LockOnComponent;
 
-	UPROPERTY(EditDefaultsOnly,Category="Input")
+	UPROPERTY(EditDefaultsOnly,Category="Project Custom|Input")
 	UInputMappingContext* GameplayInputMappingContext;
 
-	UPROPERTY(EditDefaultsOnly,Category="Input")
+	UPROPERTY(EditDefaultsOnly,Category="Project Custom|Input")
 	UInputAction* JumpAction ;
 
-	UPROPERTY(EditDefaultsOnly,Category="Input")
+	UPROPERTY(EditDefaultsOnly,Category="Project Custom|Input")
 	UInputAction* MoveAction ;
 
-	UPROPERTY(EditDefaultsOnly,Category="Input")
+	UPROPERTY(EditDefaultsOnly,Category="Project Custom|Input")
 	UInputAction* LookAction ;
 
-	UPROPERTY(EditDefaultsOnly,Category="Input")
+	UPROPERTY(EditDefaultsOnly,Category="Project Custom|Input")
 	UInputAction* CameraZoomInputAction;
 
-	UPROPERTY(EditDefaultsOnly, Category="Input")
+	UPROPERTY(EditDefaultsOnly, Category="Project Custom|Input")
 	UInputAction* WalkRunSwitchInputAction;
 
 	// -- 武器输入普攻点按=轻击，长按=重击/连续轻击；两个技能：E=技能(Skill)，R=大招(Ult)--
 	
-	UPROPERTY(EditDefaultsOnly, Category="Input|Weapon")
+	UPROPERTY(EditDefaultsOnly, Category="Project Custom|Input|Weapon")
 	UInputAction* NormalAttackAction;
 
-	UPROPERTY(EditDefaultsOnly, Category="Input|Weapon")
+	UPROPERTY(EditDefaultsOnly, Category="Project Custom|Input|Weapon")
 	UInputAction* SkillAction;
 
-	UPROPERTY(EditDefaultsOnly, Category="Input|Weapon")
+	UPROPERTY(EditDefaultsOnly, Category="Project Custom|Input|Weapon")
 	UInputAction* UltimateAction;
 
-	UPROPERTY(EditDefaultsOnly, Category="Input|Weapon")
+	UPROPERTY(EditDefaultsOnly, Category="Project Custom|Input|Weapon")
 	UInputAction* DodgeAction;
 
 	// 长按判定阈值（秒），超过此时间为重击，低于为轻击
-	UPROPERTY(EditDefaultsOnly, Category="Input|Weapon", meta=(ClampMin="0.1"))
+	UPROPERTY(EditDefaultsOnly, Category="Project Custom|Input|Weapon", meta=(ClampMin="0.1"))
 	float HeavyAttackHoldTime = 0.25f;
 	
-	UPROPERTY(VisibleDefaultsOnly, Category="MotionWarping")
+	UPROPERTY(VisibleDefaultsOnly, Category="Project Custom|MotionWarping")
 	UMotionWarpingComponent* MotionWarpingComp;
 
-	UPROPERTY(EditDefaultsOnly, Category="Animation|Stop")
+	UPROPERTY(EditDefaultsOnly, Category="Project Custom|Animation|Stop")
 	UAnimMontage* LeftQuickStopRunMontage;
 
-	UPROPERTY(EditDefaultsOnly, Category="Animation|Stop")
+	UPROPERTY(EditDefaultsOnly, Category="Project Custom|Animation|Stop")
 	UAnimMontage* RightQuickStopRunMontage;
 	
-	UPROPERTY(EditDefaultsOnly, Category="Animation|Stop")
+	UPROPERTY(EditDefaultsOnly, Category="Project Custom|Animation|Stop")
 	UAnimMontage* LeftRunStopMontage;
 
-	UPROPERTY(EditDefaultsOnly, Category="Animation|Stop")
+	UPROPERTY(EditDefaultsOnly, Category="Project Custom|Animation|Stop")
 	UAnimMontage* RightRunStopMontage;
 
 	// 走路长按停步：与 RunStop 走同一条 RequestStop → FootPlant → PlayStopMontageForMode 路径
-	UPROPERTY(EditDefaultsOnly, Category="Animation|Stop")
+	UPROPERTY(EditDefaultsOnly, Category="Project Custom|Animation|Stop")
 	UAnimMontage* LeftWalkStopMontage;
 
-	UPROPERTY(EditDefaultsOnly, Category="Animation|Stop")
+	UPROPERTY(EditDefaultsOnly, Category="Project Custom|Animation|Stop")
 	UAnimMontage* RightWalkStopMontage;
 
 	// 冲刺长按停步：与 Run/Walk 走同一条 RequestStop → FootPlant → PlayStopMontageForMode 路径
-	UPROPERTY(EditDefaultsOnly, Category="Animation|Stop")
+	UPROPERTY(EditDefaultsOnly, Category="Project Custom|Animation|Stop")
 	UAnimMontage* LeftSprintStopMontage;
 
-	UPROPERTY(EditDefaultsOnly, Category="Animation|Stop")
+	UPROPERTY(EditDefaultsOnly, Category="Project Custom|Animation|Stop")
 	UAnimMontage* RightSprintStopMontage;
+
+	// 起跳动画：Walk/Run 共用左右脚两套，按起跳瞬间最近落地的脚选段（仅移动中起跳使用）
+	UPROPERTY(EditDefaultsOnly, Category="Project Custom|Animation|Jump")
+	UAnimMontage* LeftJumpMontage;
+
+	UPROPERTY(EditDefaultsOnly, Category="Project Custom|Animation|Jump")
+	UAnimMontage* RightJumpMontage;
 
 	// 松手瞬间锁定的停步步态（仅本地用，不复制；服务器通过 Server_NotifyStopMontagePlayed 收到同一值）
 	EStopMontageGait PendingStopGait = EStopMontageGait::Run;
 
-	UPROPERTY(EditDefaultsOnly, Category="Animation|Turn")
-	UAnimMontage* TurnLeft90Montage;
-
-	UPROPERTY(EditDefaultsOnly, Category="Animation|Turn")
-	UAnimMontage* TurnRight90Montage;
-	
 	//不选择Stop而是原地Turn的角度阈值
-	UPROPERTY(EditDefaultsOnly,Category="Animation | Turn")
+	UPROPERTY(EditDefaultsOnly,Category="Project Custom|Animation|Turn")
 	float TurnSharpAngel=110.f;
 	
 	//弹簧臂最小长度
-	UPROPERTY(EditDefaultsOnly,Category="View|Zoom")
+	UPROPERTY(EditDefaultsOnly,Category="Project Custom|View|Zoom")
 	float MinArmLength=20.f;
 
 	//弹簧臂最大长度
-	UPROPERTY(EditDefaultsOnly,Category="View|Zoom")
+	UPROPERTY(EditDefaultsOnly,Category="Project Custom|View|Zoom")
 	float MaxArmLength=400.f;
 
 	//鼠标滚轮每格的缩放步长
-	UPROPERTY(EditDefaultsOnly,Category="View|Zoom")
+	UPROPERTY(EditDefaultsOnly,Category="Project Custom|View|Zoom")
 	float ZoomStepSize=50.f;
 
 	//缩放的Lerp速度
-	UPROPERTY(EditDefaultsOnly,Category="View|Zoom")
+	UPROPERTY(EditDefaultsOnly,Category="Project Custom|View|Zoom")
 	float ZoomLerpSpeed=10.f;
 	
 	FTimerHandle ArmLengthLerpTimerHandle;
@@ -410,7 +428,7 @@ private:
 	void OnRep_IsSprinting() const;
 
 	// 冲刺确认窗口（秒）：进入冲刺后需持续按住闪避触发键，否则到点退出冲刺
-	UPROPERTY(EditDefaultsOnly, Category="Movement|Sprint", meta=(ClampMin="0.0"))
+	UPROPERTY(EditDefaultsOnly, Category="Project Custom|Movement|Sprint", meta=(ClampMin="0.0"))
 	float SprintHoldWindow = 1.5f;
 
 	// 闪避触发键是否仍按住（权威端状态，由 Server_SetDodgeKeyHeld 更新）
@@ -450,11 +468,11 @@ private:
 
 	// ── 空中闪避次数 ──
 	// 每次浮空初始可用的空中闪避次数
-	UPROPERTY(EditDefaultsOnly, Category = "Evade|Air", meta = (ClampMin = "1"))
+	UPROPERTY(EditDefaultsOnly, Category = "Project Custom|Evade|Air", meta = (ClampMin = "1"))
 	int32 InitialAirEvadeCharges = 1;
 
 	// 每浮空允许的空中闪避次数上限
-	UPROPERTY(EditDefaultsOnly, Category = "Evade|Air", meta = (ClampMin = "1"))
+	UPROPERTY(EditDefaultsOnly, Category = "Project Custom|Evade|Air", meta = (ClampMin = "1"))
 	int32 MaxAirEvadeCharges = 2;
 
 	// 本次浮空剩余的空中闪避次数

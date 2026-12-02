@@ -32,10 +32,10 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Character Movement (Rotation)")
 	bool bUseCustomPhysicsRotation = true;
 
-	// 空中（跳跃/下落）时转向的削弱系数：缩放基类 PhysicsRotation 使用的 RotationRate.Yaw。
-	// 1 = 与基类原始速率一致，越小空中越难转向。不能为 0（速率 0 时基类会瞬间对齐目标）。
+	// 空中（跳跃/下落）时转向的削弱系数：乘在地面转向速率上，越小空中越难转向。
+	// 经验值：0.3 时 λ≈3.75，反向切换明显迟滞；0.6 左右响应接近地面
 	UPROPERTY(EditDefaultsOnly, Category="Character Movement (Rotation)", meta=(ClampMin="0.01", ClampMax="1.0"))
-	float AirRotationScale = 0.3f;
+	float AirRotationScale = 0.6f;
 
 	// 第一层插值速率（deg/s）：把缓存的 TargetRotation 匀速推向「速度方向」。越大目标跟得越紧
 	UPROPERTY(EditDefaultsOnly, Category="Character Movement (Rotation)", meta=(ClampMin="0.0"))
@@ -66,7 +66,18 @@ public:
 	// 校验容差：预算再放宽这个比例，避免正常的急停/转身被误伤
 	UPROPERTY(EditDefaultsOnly, Category="Character Movement (Rotation)", meta=(ClampMin="0.0"))
 	float YawValidationTolerance = 0.2f;
-	
+
+	// 位移方向跟随输入：部分松手变向（如先松 D 再松 W）时，输入方向瞬时跳到新方向，
+	// 但速度方向要慢得多才收敛，表现为「朝向已转正、脚下还在斜滑」。
+	// 开启后每帧把水平速度方向按 VelocitySteerRate 旋转向当前输入方向（保持速度大小）。
+	// 只修正前半球（夹角 < 90°）；反向/急变向仍交给原有的制动-调头逻辑。
+	UPROPERTY(EditDefaultsOnly, Category="Character Movement (Rotation)")
+	bool bSteerVelocityToInput = true;
+
+	// 速度方向旋转限速（deg/s）。建议与第一层时间轴同量级（TargetRotationInterpSpeed）
+	UPROPERTY(EditDefaultsOnly, Category="Character Movement (Rotation)", meta=(ClampMin="0.0"))
+	float VelocitySteerRate = 720.f;
+
 	// ── 移动曲线（MovementCurve）────────────────────────
 	// 横轴 = 映射速度（0..3），根据Mapped后的速度区间值读其纵轴，其中：X = 加速度，Y = 减速度，Z = 地面摩擦
 	UPROPERTY(EditDefaultsOnly, Category="Character Movement (Movement Curve)")
@@ -105,6 +116,12 @@ private:
 	
 	//地面转向主体核心
 	void CustomPhysicsRotation(float DeltaTime);
+
+	//空中转向：与地面同一套双层插值，速率乘 AirRotationScale
+	void CustomAirRotation(float DeltaTime);
+
+	// 临时调试用：空中转向日志节流时间，排查完成后删除
+	float DebugAirRotLogTime = 0.f;
 	
 	/* 双层插值：TargetRotation 匀速逼近目标，角色再指数逼近 TargetRotation
 	 * 原生PhysicsRot目标朝向为加速度方向，用RotationRate单层插值逼近，这导致切换输入时方向跳变，插值会在旋转最开始速度很快，然后指数衰减
@@ -115,6 +132,9 @@ private:
 
 	// 本帧第二层插值速率（deg/s）= 速率曲线(映射速度) × 相机转速放大
 	float CalculateGroundedRotationRate() const;
+
+	// 把水平速度方向按限速旋转向当前输入方向（见 bSteerVelocityToInput）
+	void SteerVelocityTowardsInput(float DeltaTime);
 	
 	// 本帧相机 yaw 变化率（deg/s）
 	float GetCameraYawRate() const { return CachedCameraYawRate; }

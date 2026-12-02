@@ -243,7 +243,7 @@ void UGA_Evade::HandleDodgeInputPress(float TimeWaited)
 		DodgeCount--;
 		return;
 	}
-	
+
 	// 前冲 → 刷新 timer 持续按当前输入微调朝向；原地后闪 → 停掉，避免残留 MW target 干扰后撤闪避
 	if (bPlayingForwardEvade)
 	{
@@ -289,7 +289,7 @@ void UGA_Evade::UpdateEvadeFacing()
 		// 以 EvadeBaseYaw 为"前"，计算输入方向在左右轴上的投影
 		const FVector EvadeRight = FRotationMatrix(FRotator(0.f, EvadeBaseYaw, 0.f)).GetUnitAxis(EAxis::Y);
 		const float RawRight = FVector::DotProduct(InputDir, EvadeRight);
-		
+
 		const float TargetYaw = EvadeBaseYaw + FMath::Clamp(RawRight, -1.f, 1.f) * EvadeMaxRotationAngle;
 
 		return FMath::FindDeltaAngleDegrees(EvadeBaseYaw, TargetYaw);

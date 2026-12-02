@@ -7,6 +7,9 @@ static const FName NAME_W_Gait(TEXT("W_Gait"));
 
 void UExtraGameAnimInstance::OnFootPlantNotify(EFootPlant Foot)
 {
+	// 记录最近落地的脚：起跳瞬时会直接读它选段；停步逻辑仍走下面的 bRequestStop 分支
+	bLastFootLeft = (Foot == EFootPlant::Left);
+
 	// 只有本端自己发起的停步请求才在这里起播。
 	if (!bRequestStop)
 	{

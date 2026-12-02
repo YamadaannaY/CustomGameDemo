@@ -117,13 +117,13 @@ private:
 	bool ReselectEvade(bool bAirborne);
 
 	void UpdateEvadeFacing();
-	
+
 	// 将当前 EvadeBaseYaw + CurrentEvadeFacingOffset 写入 MotionWarp target。
 	void ApplyEvadeFacingWarp(const AExtraPlayerCharacter* PlayerChar);
-	
+
 	UPROPERTY(EditDefaultsOnly, Category="Montage")
 	float InputPollInterval = 0.05f;
-	
+
 	//左右输入调整朝向可以达到的最大角度
 	UPROPERTY(EditDefaultsOnly, Category="Evade|Facing")
 	float EvadeMaxRotationAngle = 90.f;

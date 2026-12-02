@@ -1,5 +1,7 @@
 #include "ExtraGameMovementComponent.h"
+#include "ExtraPlayerCharacter.h"
 #include "Animation/AnimInstance.h"
+#include "Animation/AnimMontage.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Curves/CurveFloat.h"
 #include "Curves/CurveVector.h"
@@ -112,7 +114,53 @@ void UExtraGameMovementComponent::PhysWalking(float DeltaTime, int32 Iterations)
 		GroundFriction = MovementCurve->GetVectorValue(GetMappedSpeed()).Z;
 	}
 
+	// 先让速度方向跟上输入方向，再做常规加速/摩擦，避免朝向与位移方向脱节（即加速度被缓存为移动朝向，但是此时松开移动，角色会在原先速度方向走一段距离，但是角色模型朝着移动方向旋转）
+	SteerVelocityTowardsInput(DeltaTime);
+
 	Super::PhysWalking(DeltaTime, Iterations);
+}
+
+void UExtraGameMovementComponent::SteerVelocityTowardsInput(float DeltaTime)
+{
+	if (!bSteerVelocityToInput || !bUseCustomPhysicsRotation || DeltaTime <= 0.f)
+	{
+		return;
+	}
+
+	// 停步窗口内输入已松开，不介入滑行
+	if (bStopRequested)
+	{
+		return;
+	}
+
+	const FVector InputDir = Acceleration.GetSafeNormal2D();
+	if (InputDir.IsNearlyZero())
+	{
+		return;
+	}
+
+	FVector HorizontalVelocity(Velocity.X, Velocity.Y, 0.f);
+	const float Speed = HorizontalVelocity.Size();
+	if (Speed <= FallbackRotationSpeed)
+	{
+		return;
+	}
+
+	const float DeltaYaw = FMath::FindDeltaAngleDegrees(
+		HorizontalVelocity.Rotation().Yaw, InputDir.Rotation().Yaw);
+
+	// 反向/急变向交给原有的制动-调头（先减速过零再反向），不在这里扭转速度
+	if (FMath::Abs(DeltaYaw) >= 90.f)
+	{
+		return;
+	}
+
+	const float MaxStep = VelocitySteerRate * DeltaTime;
+	HorizontalVelocity = HorizontalVelocity.RotateAngleAxis(
+		FMath::Clamp(DeltaYaw, -MaxStep, MaxStep), FVector::UpVector);
+
+	Velocity.X = HorizontalVelocity.X;
+	Velocity.Y = HorizontalVelocity.Y;
 }
 
 void UExtraGameMovementComponent::PhysicsRotation(float DeltaTime)
@@ -137,9 +185,13 @@ void UExtraGameMovementComponent::PhysicsRotation(float DeltaTime)
 		return;
 	}
 
-	// 判定「有没有 montage 在播」—— Montage存在 MW 接管朝向的情况，而Jogging基本状态没有 montage
+	// 判定「有没有 montage 在播」—— Montage存在 MW 接管朝向的情况，而Jogging基本状态没有 montage。
+	// 起跳 Montage 例外：RootMotion 已关闭，跳跃期间仍需由移动输入驱动转向
 	const UAnimInstance* AnimInst = CharacterOwner->GetMesh() ? CharacterOwner->GetMesh()->GetAnimInstance() : nullptr;
-	const bool bAnimDrivingRotation = AnimInst && AnimInst->IsAnyMontagePlaying();
+	const UAnimMontage* ActiveMontage = AnimInst ? AnimInst->GetCurrentActiveMontage() : nullptr;
+	const AExtraPlayerCharacter* PlayerChar = Cast<AExtraPlayerCharacter>(CharacterOwner);
+	const bool bJumpTakeoff = PlayerChar && PlayerChar->IsJumpTakeoffMontage(ActiveMontage);
+	const bool bAnimDrivingRotation = AnimInst && AnimInst->IsAnyMontagePlaying() && !bJumpTakeoff;
 
 	if (bAnimDrivingRotation)
 	{
@@ -166,14 +218,10 @@ void UExtraGameMovementComponent::PhysicsRotation(float DeltaTime)
 		return;
 	}
 
-	// 空中 / 游泳 / 飞行等其余模式交回基类。空中额外用 AirRotationScale 缩放基类使用的
-	// RotationRate.Yaw，保留「空中比地面更难转向」的手感；系数不能为 0，
-	// 基类的 RInterpConstantTo 在速率为 0 时会直接对齐目标。
+	// 空中
 	if (IsFalling())
 	{
-		TGuardValue<decltype(RotationRate.Yaw)> AirRateGuard(
-			RotationRate.Yaw, RotationRate.Yaw * AirRotationScale);
-		Super::PhysicsRotation(DeltaTime);
+		CustomAirRotation(DeltaTime);
 		return;
 	}
 
@@ -284,6 +332,30 @@ void UExtraGameMovementComponent::CustomPhysicsRotation(float DeltaTime)
 
 	// 本函数只在地面分支被调用；空中转向已交回基类 PhysicsRotation。
 	SmoothCharacterRotation(LastRotationTarget, TargetRotationInterpSpeed, GroundedRate, DeltaTime);
+}
+
+void UExtraGameMovementComponent::CustomAirRotation(float DeltaTime)
+{
+	// 无输入保持当前朝向（与基类一致）
+	if (Acceleration.IsNearlyZero())
+	{
+		return;
+	}
+
+	LastRotationTarget = FRotator(0.f, Acceleration.ToOrientationRotator().Yaw, 0.f);
+
+	// 反向 / 大幅变向时，第一层的中间目标若还在旧方向一侧，角色要等它"穿过"自己才开始转，
+	// 表现为反转前停顿。这里对大幅变向直接把中间目标对齐到新方向，消除这段空转。
+	const float TargetDelta = FMath::Abs(FMath::FindDeltaAngleDegrees(TargetRotation.Yaw, LastRotationTarget.Yaw));
+	if (TargetDelta > 60.f)
+	{
+		TargetRotation = LastRotationTarget;
+	}
+
+	// 第二层速率 = 地面速率 × AirRotationScale，保留「空中更难转向」的手感。
+	// 用指数收敛而不是基类的固定角速度：反向输入时立即开始回正，不会先沿原方向扫过大半圈
+	const float AirRate = FMath::Max(CalculateGroundedRotationRate() * AirRotationScale, 0.1f);
+	SmoothCharacterRotation(LastRotationTarget, TargetRotationInterpSpeed, AirRate, DeltaTime);
 }
 
 void UExtraGameMovementComponent::SmoothCharacterRotation(const FRotator& Target, float TargetInterpSpeed,
