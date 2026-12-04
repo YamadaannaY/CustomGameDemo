@@ -16,8 +16,7 @@ enum class EMoveReleaseAction : uint8
 	RequestStop,    // 长按
 	QuickStopLeft,  // 轻触 + 小角差：左急停 Montage
 	QuickStopRight, // 轻触 + 小角差：右急停 Montage
-	TurnLeft,       // 轻触 + 大角差：左转身 Montage
-	TurnRight,      // 轻触 + 大角差：右转身 Montage
+	Turn,           // 冲刺中轻触 + 大角差：专属转身 Montage（MW 扭转朝向）
 	StopLeft,       // 跑步停步（左脚）
 	StopRight,      // 跑步停步（右脚）
 	StopWalkLeft,   // 走路停步（左脚）
@@ -182,6 +181,13 @@ public:
 	UFUNCTION(Server, Reliable)
 	void Server_NotifyJumpMontagePlayed(bool bLeft);
 
+	// 冲刺中方向突变：本地起播转身 Montage 后上行，服务端按同一目标朝向播放并同步模拟端
+	UFUNCTION(Server, Reliable)
+	void Server_NotifySprintTurn(float InTargetYaw);
+
+	// 冲刺转身 Montage 的指定帧回调（AN_SprintTurnEndCheck）：无输入时切到左侧停步
+	void OnSprintTurnEndFrame();
+
 	// 客户端确认可进入冲刺时上行：服务端权威置位并开启确认窗口，再复制给所有端。
 	// 不能只依赖服务端自己的闪避转冲刺动画事件：客户端先触发并截断蒙太奇，
 	// 停止会先复制到服务端，服务端 GA 与其事件监听已结束，事件到时无人接收。
@@ -298,7 +304,11 @@ private:
 	// 松手瞬间锁定的停步步态（仅本地用，不复制；服务器通过 Server_NotifyStopMontagePlayed 收到同一值）
 	EStopMontageGait PendingStopGait = EStopMontageGait::Run;
 
-	//不选择Stop而是原地Turn的角度阈值
+	// 冲刺中方向突变的专属转身 Montage
+	UPROPERTY(EditDefaultsOnly, Category="Project Custom|Animation|Turn")
+	UAnimMontage* SprintTurnMontage;
+
+	// 冲刺中移动方向突变触发转身的角度阈值
 	UPROPERTY(EditDefaultsOnly,Category="Project Custom|Animation|Turn")
 	float TurnSharpAngel=110.f;
 	
@@ -365,7 +375,10 @@ private:
 	// bLeft 由客户端按 TargetDelta 判定后传入，服务端复用这个结果
 	void PlayQuickStopMontage(bool bLeft);
 
-	void PlayTurnMontage(bool bTurnLeft);
+	void PlaySprintTurnMontage();
+
+	// 冲刺转身 Montage 是否正在播放
+	bool IsSprintTurnPlaying() const;
 	
 	// 停步/转身 montage 结束（正常播完或被打断）回调
 	UFUNCTION()

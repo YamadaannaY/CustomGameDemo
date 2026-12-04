@@ -26,8 +26,12 @@ public:
 
 	virtual void BeginPlay() override;
 
-	// 转向实现开关（用于对比优化前后）：
-	// true  = 使用本项目的完整转向逻辑（地面双层插值 + 速率曲线 + 相机转速放大 + 总角差增幅 ）
+	// 把旋转缓存同步到当前组件朝向：Montage 结束（MW 最终旋转生效）时调用，
+	// 避免缓存最后一次有效旋转朝向停在转身前的朝向、结束后把角色往回带一帧
+	void SyncRotationCache();
+
+	// 自定义转向实现开关
+	// true  = 使用本项目的完整转向逻辑（地面双层插值 + 速率曲线 + 相机转速放大）
 	// false = 完全交回基类 UCharacterMovementComponent::PhysicsRotation，
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Character Movement (Rotation)")
 	bool bUseCustomPhysicsRotation = true;

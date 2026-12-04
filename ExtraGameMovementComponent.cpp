@@ -358,6 +358,17 @@ void UExtraGameMovementComponent::CustomAirRotation(float DeltaTime)
 	SmoothCharacterRotation(LastRotationTarget, TargetRotationInterpSpeed, AirRate, DeltaTime);
 }
 
+void UExtraGameMovementComponent::SyncRotationCache()
+{
+	if (!UpdatedComponent)
+	{
+		return;
+	}
+
+	TargetRotation = FRotator(0.f, UpdatedComponent->GetComponentRotation().Yaw, 0.f);
+	LastRotationTarget = TargetRotation;
+}
+
 void UExtraGameMovementComponent::SmoothCharacterRotation(const FRotator& Target, float TargetInterpSpeed,
                                                            float ActorInterpSpeed, float DeltaTime)
 {
