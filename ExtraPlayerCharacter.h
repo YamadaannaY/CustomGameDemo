@@ -263,7 +263,7 @@ private:
 
 	// 长按判定阈值（秒），超过此时间为重击，低于为轻击
 	UPROPERTY(EditDefaultsOnly, Category="Project Custom|Input|Weapon", meta=(ClampMin="0.1"))
-	float HeavyAttackHoldTime = 0.25f;
+	float HeavyAttackHoldTime = 0.2f;
 	
 	UPROPERTY(VisibleDefaultsOnly, Category="Project Custom|MotionWarping")
 	UMotionWarpingComponent* MotionWarpingComp;
@@ -376,6 +376,9 @@ private:
 	void PlayQuickStopMontage(bool bLeft);
 
 	void PlaySprintTurnMontage();
+
+	// 转身播放期间每帧刷新 MW 目标朝向，跟随最新的输入/镜头方向
+	void UpdateSprintTurnWarpTarget();
 
 	// 冲刺转身 Montage 是否正在播放
 	bool IsSprintTurnPlaying() const;

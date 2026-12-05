@@ -431,6 +431,7 @@ void UExtraAbilitySystemComponent::ApplyInitialEffects()
 
 void UExtraAbilitySystemComponent::GiveInitialAbilities()
 {
+	//初始能力
 	for (const TSubclassOf<UExtraGameplayAbility>& AbilityClass : InnateAbilities)
 	{
 		if (!AbilityClass)
@@ -443,7 +444,7 @@ void UExtraAbilitySystemComponent::GiveInitialAbilities()
 		InnateAbilityHandles.Add(Handle);
 	}
 
-	// 被动能力不占输入通道
+	// 被动能力
 	for (const TSubclassOf<UGameplayAbility>& AbilityClass : PassiveAbilities)
 	{
 		if (!AbilityClass)

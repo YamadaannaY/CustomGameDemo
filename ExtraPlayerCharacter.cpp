@@ -526,6 +526,12 @@ void AExtraPlayerCharacter::Move(const FInputActionValue& InputActionValue)
 
 		Server_SendInputDirection(InputDirection);
 
+		// 转身播放期间每帧刷新 MW 目标：镜头/输入方向在转身中仍可能变化，每帧刷新保证跟随
+		if (IsSprintTurnPlaying())
+		{
+			UpdateSprintTurnWarpTarget();
+		}
+
 		// 冲刺中移动方向突变：播放冲刺转身，MW 把朝向扭到新方向。
 		// 转身播放期间不重复触发；服务端按同一目标朝向播放，模拟端走 Rep 通道
 		if (IsSprinting() && !IsSprintTurnPlaying()
@@ -930,6 +936,22 @@ void AExtraPlayerCharacter::PlayQuickStopMontage(bool bLeft)
 	}
 }
 
+void AExtraPlayerCharacter::UpdateSprintTurnWarpTarget()
+{
+	if (!MotionWarpingComp)
+	{
+		return;
+	}
+
+	const FRotator CurrentRot = GetActorRotation();
+
+	FMotionWarpingTarget WarpTarget;
+	WarpTarget.Name = FName("TurnTarget");
+	WarpTarget.Location = GetActorLocation();
+	WarpTarget.Rotation = FRotator(CurrentRot.Pitch, TargetYaw, CurrentRot.Roll);
+	MotionWarpingComp->AddOrUpdateWarpTarget(WarpTarget);
+}
+
 void AExtraPlayerCharacter::PlaySprintTurnMontage()
 {
 	UE_LOG(LogTemp, Warning, TEXT("[SprintTurn] 冲刺转身 Montage 起播"));
@@ -941,17 +963,7 @@ void AExtraPlayerCharacter::PlaySprintTurnMontage()
 	}
 
 	// 用 MotionWarp 把角色从当前朝向扭转至目标朝向（TargetYaw 两端一致）
-	const FRotator CurrentRot = GetActorRotation();
-	const FRotator TargetRot(CurrentRot.Pitch, TargetYaw, CurrentRot.Roll);
-
-	if (MotionWarpingComp)
-	{
-		FMotionWarpingTarget WarpTarget;
-		WarpTarget.Name = FName("TurnTarget");
-		WarpTarget.Location = GetActorLocation();
-		WarpTarget.Rotation = TargetRot;
-		MotionWarpingComp->AddOrUpdateWarpTarget(WarpTarget);
-	}
+	UpdateSprintTurnWarpTarget();
 
 	// 转身 montage 结束（播完/被打断）时清零停步请求与残留速度，
 	if (UAnimInstance* AnimInst = GetMesh() ? GetMesh()->GetAnimInstance() : nullptr)
