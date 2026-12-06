@@ -14,7 +14,7 @@ UGA_Death::UGA_Death()
 	FGameplayTagContainer AssetTags;
 	AssetTags.AddTag(UUExtraAbilitySystemStatic::GetDeathEventTag());
 	SetAssetTags(AssetTags);
-
+	
 	FAbilityTriggerData TriggerData;
 	TriggerData.TriggerTag = UUExtraAbilitySystemStatic::GetDeathEventTag();
 	TriggerData.TriggerSource = EGameplayAbilityTriggerSource::GameplayEvent;
@@ -22,8 +22,10 @@ UGA_Death::UGA_Death()
 
 	// 死亡瞬间打断正在进行的主动能力
 	CancelAbilitiesWithTag.AddTag(UUExtraAbilitySystemStatic::GetAbilityTag());
-	
-	ActivationBlockedTags.RemoveTag(UUExtraAbilitySystemStatic::GetDeadStateTag());
+
+	// 死亡必须能穿透激活阶段的全部封锁：
+	// 基类默认把 State.Uninterruptible 加进所有GA的 ActivationBlockedTags
+	ActivationBlockedTags.Reset();
 
 	bRetriggerInstancedAbility = false;
 }
