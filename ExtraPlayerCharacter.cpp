@@ -330,6 +330,40 @@ void AExtraPlayerCharacter::BeginPlay()
 	}
 }
 
+void AExtraPlayerCharacter::OnDeathStateChanged(bool bDead)
+{
+	Super::OnDeathStateChanged(bDead);
+
+	SetMovementInputLocked(bDead);
+	//重置
+	if (bDead)
+	{
+		// 清战斗输入状态与长按计时器，避免复活后被残留状态带着自动续段
+		GetWorldTimerManager().ClearTimer(HeavyAttackHoldTimerHandle);
+		bHoldingAttack = false;
+		bLongPressed = false;
+		bHoldingSkill = false;
+
+		// 复位移动输入状态：输入已禁用，残留的“正在移动”会让服务端继续按移动处理
+		bHasMoveInput = false;
+		bResumedFromStop = false;
+		ForwardDirectionInput = 0.f;
+		RightDirectionInput = 0.f;
+		InputDirection = FVector::ZeroVector;
+
+		if (HasAuthority())
+		{
+			EndSprint();
+		}
+
+		CancelStopMontageIfPlaying();
+	}
+	else
+	{
+		ResetAirEvadeCharges();
+	}
+}
+
 void AExtraPlayerCharacter::Tick(float DeltaTime)
 {
 	Super::Tick(DeltaTime);
@@ -363,10 +397,11 @@ void AExtraPlayerCharacter::Tick(float DeltaTime)
 		else if (!bAirborne && AbilitySystemComponent->HasMatchingGameplayTag(AirborneTag))
 		{
 			AbilitySystemComponent->RemoveLooseGameplayTag(AirborneTag);
-			// 落地瞬间重置本次浮空的空中闪避预算（下次浮空重新从初始值开始）
+		
+			// 落地瞬间重置本次浮空的空中闪避预算
 			ResetAirEvadeCharges();
 
-			// 同时清空空中普攻段数：段数只在同一次腾空内记，落地后重新从段1 打起
+			// 同时清空空中普攻段数：段数只在同一次腾空内记，落地后重新从 段1 打起
 			AbilitySystemComponent->SetLooseGameplayTagCount(UUExtraAbilitySystemStatic::GetAirAttackStageTag(), 0);
 		}
 
@@ -463,6 +498,11 @@ void AExtraPlayerCharacter::Server_ChangeWalkMode_Implementation(bool WalkMode)
 
 void AExtraPlayerCharacter::Move(const FInputActionValue& InputActionValue)
 {
+	if (IsDead())
+	{
+		return;
+	}
+
 	FVector2D InputVal=InputActionValue.Get<FVector2d>();
 
 	// 检测 无输入→有输入 的跳变，记录按键开始时间
@@ -547,6 +587,11 @@ void AExtraPlayerCharacter::Move(const FInputActionValue& InputActionValue)
 
 void AExtraPlayerCharacter::StopMoveInput(const FInputActionValue& InputActionValue)
 {
+	if (IsDead())
+	{
+		return;
+	}
+
 	LastMoveInputDuration = GetWorld()->GetTimeSeconds() - MoveInputStartTime;
 
 	const bool bResumed = bResumedFromStop;
@@ -745,6 +790,11 @@ void AExtraPlayerCharacter::ResolveStopDecision(float HoldDuration)
 
 void AExtraPlayerCharacter::Jump()
 {
+	if (IsDead())
+	{
+		return;
+	}
+
 	Super::Jump();
 
 	// 跳跃打断所有正在激活的GA（走各GA的EndAbility收尾：停Montage、恢复RootMotion、清状态tag等）
@@ -788,6 +838,11 @@ void AExtraPlayerCharacter::Jump()
 
 void AExtraPlayerCharacter::Look(const FInputActionValue& InputActionValue)
 {
+	if (IsDead())
+	{
+		return;
+	}
+
 	if (Controller != nullptr)
 	{
 		FVector2D LookAxisVector = InputActionValue.Get<FVector2D>();
@@ -810,6 +865,11 @@ void AExtraPlayerCharacter::Look(const FInputActionValue& InputActionValue)
 
 void AExtraPlayerCharacter::HandleCameraZoomInput(const FInputActionValue& InputActionValue)
 {
+	if (IsDead())
+	{
+		return;
+	}
+
 	// 战斗镜头正在接管臂长时整体忽略输入：两边逐帧写同一个 TargetArmLength 会互相覆盖，臂长抖。
 	// 这里不动 TargetArmLength，镜头组件在不接管时会把自己的基准同步到 SpringArm 实际长度，
 	// 所以退出战斗后滚轮仍然从可见的长度继续。
@@ -826,6 +886,11 @@ void AExtraPlayerCharacter::HandleCameraZoomInput(const FInputActionValue& Input
 
 void AExtraPlayerCharacter::ChangeWalkMode(const FInputActionValue& InputActionValue)
 {
+	if (IsDead())
+	{
+		return;
+	}
+
 	bWalkMode = !bWalkMode ;
 	Server_ChangeWalkMode(bWalkMode);
 }
@@ -1113,7 +1178,7 @@ void AExtraPlayerCharacter::Server_SendInputDirection_Implementation(FVector Inp
 	InputDirection = InputDir;
 }
 
-void AExtraPlayerCharacter::CancelStopMontageIfPlaying()
+void AExtraPlayerCharacter::CancelStopMontageIfPlaying() const 
 {
 	UAnimInstance* AnimInst = GetMesh()->GetAnimInstance();
 	if (!AnimInst)
@@ -1154,7 +1219,7 @@ void AExtraPlayerCharacter::CancelStopMontageIfPlaying()
 
 void AExtraPlayerCharacter::OnNormalAttackStarted(const FInputActionValue& InputActionValue)
 {
-	if (!AbilitySystemComponent)
+	if (IsDead() || !AbilitySystemComponent)
 	{
 		return;
 	}
@@ -1186,6 +1251,11 @@ void AExtraPlayerCharacter::OnNormalAttackStarted(const FInputActionValue& Input
 
 void AExtraPlayerCharacter::OnNormalAttackCompleted(const FInputActionValue& InputActionValue)
 {
+	if (IsDead())
+	{
+		return;
+	}
+
 	bHoldingAttack = false;
 	bLongPressed = false;
 
@@ -1208,6 +1278,11 @@ void AExtraPlayerCharacter::OnNormalAttackCompleted(const FInputActionValue& Inp
 
 void AExtraPlayerCharacter::OnReachHeavyThreshold()
 {
+	if (IsDead())
+	{
+		return;
+	}
+
 	bLongPressed = true;
 
 	if (!AbilitySystemComponent)
@@ -1261,6 +1336,11 @@ bool AExtraPlayerCharacter::ConsumeSkill01ComboBoost()
 
 void AExtraPlayerCharacter::OnSkillStarted(const FInputActionValue& InputActionValue)
 {
+	if (IsDead())
+	{
+		return;
+	}
+
 	// 按住状态：长按到技能 Montage 的居合检测帧有条件进入居合
 	bHoldingSkill = true;
 
@@ -1272,11 +1352,21 @@ void AExtraPlayerCharacter::OnSkillStarted(const FInputActionValue& InputActionV
 
 void AExtraPlayerCharacter::OnSkillCompleted(const FInputActionValue& InputActionValue)
 {
+	if (IsDead())
+	{
+		return;
+	}
+
 	bHoldingSkill = false;
 }
 
 void AExtraPlayerCharacter::OnUltimateStarted(const FInputActionValue& InputActionValue)
 {
+	if (IsDead())
+	{
+		return;
+	}
+
 	if (AbilitySystemComponent)
 	{
 		AbilitySystemComponent->AbilityInputTagPressed(UUExtraAbilitySystemStatic::GetUltimateInputTag());
@@ -1285,6 +1375,11 @@ void AExtraPlayerCharacter::OnUltimateStarted(const FInputActionValue& InputActi
 
 void AExtraPlayerCharacter::OnDodgeStarted(const FInputActionValue& InputActionValue)
 {
+	if (IsDead())
+	{
+		return;
+	}
+
 	// 记录闪避触发键按下：进入冲刺后需持续按住才算确认
 	Server_SetDodgeKeyHeld(true);
 
@@ -1296,5 +1391,10 @@ void AExtraPlayerCharacter::OnDodgeStarted(const FInputActionValue& InputActionV
 
 void AExtraPlayerCharacter::OnDodgeCompleted(const FInputActionValue& InputActionValue)
 {
+	if (IsDead())
+	{
+		return;
+	}
+
 	Server_SetDodgeKeyHeld(false);
 }

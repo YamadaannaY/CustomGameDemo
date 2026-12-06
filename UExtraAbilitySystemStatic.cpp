@@ -74,6 +74,8 @@ UE_DEFINE_GAMEPLAY_TAG(AirAttack_Combo_End, "ability.airattack.combo.end");
 UE_DEFINE_GAMEPLAY_TAG(Ability_HitReact, "ability.hitreact");
 UE_DEFINE_GAMEPLAY_TAG(State_HitReactCooldown, "State.HitReact.Cooldown");
 UE_DEFINE_GAMEPLAY_TAG(Ability_KnockDown, "ability.knockdown");
+UE_DEFINE_GAMEPLAY_TAG(Ability_Death, "ability.death");
+UE_DEFINE_GAMEPLAY_TAG(State_Dead, "State.Dead");
 
 UE_DEFINE_GAMEPLAY_TAG(HitReaction_Level, "Data.HitReaction.Level");
 UE_DEFINE_GAMEPLAY_TAG(HitReaction_KnockbackX, "Data.HitReaction.KnockbackX");
@@ -366,6 +368,16 @@ FGameplayTag UUExtraAbilitySystemStatic::GetKnockDownEventTag()
 	return Ability_KnockDown;
 }
 
+FGameplayTag UUExtraAbilitySystemStatic::GetDeathEventTag()
+{
+	return Ability_Death;
+}
+
+FGameplayTag UUExtraAbilitySystemStatic::GetDeadStateTag()
+{
+	return State_Dead;
+}
+
 FGameplayTag UUExtraAbilitySystemStatic::GetHitReactionLevelTag()
 {
 	return HitReaction_Level;
@@ -428,6 +440,20 @@ void UUExtraAbilitySystemStatic::SendKnockDownEvent(AActor* Target, AActor* Inst
 	EventData.TargetData.Add(new FPushTargetData(PushData));
 
 	UAbilitySystemBlueprintLibrary::SendGameplayEventToActor(Target, GetKnockDownEventTag(), EventData);
+}
+
+void UUExtraAbilitySystemStatic::SendDeathEvent(AActor* Target, AActor* Instigator)
+{
+	if (!IsValid(Target))
+	{
+		return;
+	}
+
+	FGameplayEventData EventData;
+	EventData.Instigator = Instigator;
+	EventData.Target = Target;
+
+	UAbilitySystemBlueprintLibrary::SendGameplayEventToActor(Target, GetDeathEventTag(), EventData);
 }
 
 FGameplayTag UUExtraAbilitySystemStatic::GetDamageNumberCueTag()

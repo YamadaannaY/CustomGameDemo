@@ -101,8 +101,20 @@ void UExtraGameAttributeSet::PostGameplayEffectExecute(const FGameplayEffectModC
 	// GE 执行后再次 Clamp
 	if (Data.EvaluatedData.Attribute == GetHealthAttribute())
 	{
-		// 掉血即视为被攻击命中：受击/倒地由受击侧按 GE 参数决定
-		if (Data.EvaluatedData.Magnitude < 0.f)
+		UAbilitySystemComponent* ASC = GetOwningAbilitySystemComponent();
+		AActor* Victim = Data.Target.GetOwnerActor();
+
+		// PreAttributeChange 已按护盾吸收与上限 clamp，这里 GetHealth() 即本次结算后的值
+		const bool bLethal = GetHealth() <= 0.f;
+		const bool bAIWillRefill = [ASC]()
+		{
+			const AExtraAICharacter* AIChar = ASC ? Cast<AExtraAICharacter>(ASC->GetOwnerActor()) : nullptr;
+			return AIChar && AIChar->bRefillHealthOnZero;
+		}();
+
+		// 致死且不会回满：不播受击/倒地，交给死亡 GA。
+		// 已死亡目标再次受击（Health 已是 0）同样被 bLethal 拦住，不会反复触发倒地动画
+		if (Data.EvaluatedData.Magnitude < 0.f && !(bLethal && !bAIWillRefill))
 		{
 			HandleHitReaction(Data);
 		}
@@ -111,16 +123,17 @@ void UExtraGameAttributeSet::PostGameplayEffectExecute(const FGameplayEffectModC
 
 		if (GetHealth() == 0.f)
 		{
-			// AI 不死开关：血量归零瞬间按所属 AI 角色的蓝图配置回满
-			if (UAbilitySystemComponent* ASC = GetOwningAbilitySystemComponent())
+			if (bAIWillRefill)
 			{
-				if (const AExtraAICharacter* AIChar = Cast<AExtraAICharacter>(ASC->GetOwnerActor()))
-				{
-					if (AIChar->bRefillHealthOnZero)
-					{
-						SetHealth(GetMaxHealth());
-					}
-				}
+				// AI 不死开关：训练/调试用，保留原行为
+				SetHealth(GetMaxHealth());
+			}
+			else if (ASC && IsValid(Victim) && Victim->HasAuthority()
+				&& !ASC->HasMatchingGameplayTag(UUExtraAbilitySystemStatic::GetDeadStateTag()))
+			{
+				// 服务端属性结算后发送死亡事件；State.Dead 已存在说明已死，避免重复触发
+				UUExtraAbilitySystemStatic::SendDeathEvent(
+					Victim, Data.EffectSpec.GetEffectContext().GetInstigator());
 			}
 		}
 	}

@@ -93,6 +93,11 @@ UE_DECLARE_GAMEPLAY_TAG_EXTERN(State_HitReactCooldown);
 // 倒地：攻击 GA 命中目标时发给目标，GA_KnockDown 以 AbilityTriggers 接收，即被动GA
 UE_DECLARE_GAMEPLAY_TAG_EXTERN(Ability_KnockDown);
 
+// 死亡：AttributeSet 检测到生命值归零后发给被击者，GA_Death 以 AbilityTriggers 接收。
+// State.Dead 死亡期间以 loose tag 常驻 ASC，进入所有 GA 的 ActivationBlockedTags
+UE_DECLARE_GAMEPLAY_TAG_EXTERN(Ability_Death);
+UE_DECLARE_GAMEPLAY_TAG_EXTERN(State_Dead);
+
 // 伤害飘字：Executed 型 GameplayCue
 UE_DECLARE_GAMEPLAY_TAG_EXTERN(DamageNumber_Cue);
 
@@ -219,6 +224,11 @@ public:
 	// 倒地事件 Tag：攻击 GA 命中目标后发给目标，GA_KnockDown 接收
 	static FGameplayTag GetKnockDownEventTag();         // "ability.knockdown"
 
+	// 死亡事件 Tag：AttributeSet 在致命伤害后发给被击者，GA_Death 接收
+	static FGameplayTag GetDeathEventTag();             // "ability.death"
+	// 死亡状态 Tag：死亡期间挂在 ASC 上，所有 GA 以它封锁激活
+	static FGameplayTag GetDeadStateTag();              // "State.Dead"
+
 	// ── 击飞/击倒参数（伤害 GE 的 SetByCaller）──
 	static FGameplayTag GetHitReactionLevelTag();       // "Data.HitReaction.Level"
 	static FGameplayTag GetHitReactionKnockbackXTag();  // "Data.HitReaction.KnockbackX"
@@ -236,6 +246,10 @@ public:
 	// 通知目标进入倒地：GA_KnockDown 以 AbilityTriggers 接收 ability.knockdown。
 	// PushData 已经是由攻击者本地空间转换好的世界向量
 	static void SendKnockDownEvent(AActor* Target, AActor* Instigator, const FPushTargetData& PushData);
+
+	// 通知目标进入死亡：GA_Death 以 AbilityTriggers 接收 ability.death。
+	// 只在服务端调用（属性结算发生在服务端），各端表现由被击者的死亡状态复制驱动
+	static void SendDeathEvent(AActor* Target, AActor* Instigator);
 
 	// ── 伤害飘字（GameplayCue）──
 	static FGameplayTag GetDamageNumberCueTag();  // "GameplayCue.Damage.Number"

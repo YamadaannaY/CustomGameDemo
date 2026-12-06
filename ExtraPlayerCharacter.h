@@ -50,6 +50,9 @@ public:
 protected:
 	virtual void BeginPlay() override;
 
+	// 死亡/复活：清空战斗输入状态与计时器，复活时恢复移动输入与空中闪避
+	virtual void OnDeathStateChanged(bool bDead) override;
+
 public:
 	virtual void Tick(float DeltaTime) override;
 
@@ -203,7 +206,7 @@ public:
 	void Server_SetHoldingAttack(bool bHolding);
 
 	// 停步 Montage 正在播放时，收到移动输入即打断
-	void CancelStopMontageIfPlaying();
+	void CancelStopMontageIfPlaying() const;
 
 	// 松手结算：按松手时记下的按住时长决定播急停/转身，还是走等落脚点的停步流程。
 	// 停步管线中的按下已在 Move 里取消停步并恢复输入，松手走的是 StopMoveInput 的 bResumedFromStop 分支。

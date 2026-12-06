@@ -4,8 +4,12 @@
 #include "Components/WidgetComponent.h"
 #include "Components/CapsuleComponent.h"
 #include "WeaponSystem/ExtraGameWeaponComponent.h"
+#include "WeaponSystem/ExtraGameAttributeSet.h"
 #include "GAS/ExtraAbilitySystemComponent.h"
+#include "UExtraAbilitySystemStatic.h"
 #include "Camera/PlayerCameraManager.h"
+#include "GameFramework/CharacterMovementComponent.h"
+#include "GameFramework/PlayerController.h"
 #include "Kismet/GameplayStatics.h"
 #include "Kismet/KismetMathLibrary.h"
 #include "Net/UnrealNetwork.h"
@@ -86,6 +90,7 @@ void AExtraCharacter::GetLifetimeReplicatedProps(TArray<class FLifetimeProperty>
 	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
 	
 	DOREPLIFETIME(AExtraCharacter,TeamID);
+	DOREPLIFETIME(AExtraCharacter,bIsDead);
 }
 
 void AExtraCharacter::SetGenericTeamId(const FGenericTeamId& NewTeamID)
@@ -112,6 +117,13 @@ void AExtraCharacter::MulticastLaunchCharacter_Implementation(const FVector& Lau
 void AExtraCharacter::BeginPlay()
 {
 	Super::BeginPlay();
+
+	// 记录出生点：StartSpot 缺失（手动 Spawn / 无 PlayerStart）时的复活位置兜底
+	if (HasAuthority())
+	{
+		SpawnLocation = GetActorLocation();
+		SpawnRotation = GetActorRotation();
+	}
 
 	// 把目标跳跃高度换算成起跳初速度：v = sqrt(2 * g * h)
 	if (UCharacterMovementComponent* Movement = GetCharacterMovement())
@@ -228,4 +240,141 @@ void AExtraCharacter::ServerSideInit()
 	}
 
 	bGASInitialized = true;
+}
+
+// ── 死亡 / 复活 ──────
+
+void AExtraCharacter::SetDead(bool bDead)
+{
+	if (!HasAuthority() || bIsDead == bDead)
+	{
+		return;
+	}
+
+	bIsDead = bDead;
+	ApplyDeadState(bDead);
+}
+
+void AExtraCharacter::OnRep_bIsDead()
+{
+	ApplyDeadState(bIsDead);
+}
+
+void AExtraCharacter::ApplyDeadState(bool bDead)
+{
+	// Mesh消失由 DeathMontage 里的 AN_MeshHide 在指定帧直接隐藏；
+	// 死亡进入时确保可见（清残留），复活时恢复显示
+	if (USkeletalMeshComponent* OwnMesh = GetMesh())
+	{
+		OwnMesh->SetVisibility(true);
+	}
+
+	// loose tag 不随 Actor 复制：服务端与各客户端都在这里各自挂/摘
+	if (AbilitySystemComponent)
+	{
+		if (bDead)
+		{
+			AbilitySystemComponent->AddLooseGameplayTag(UUExtraAbilitySystemStatic::GetDeadStateTag());
+		}
+		else
+		{
+			AbilitySystemComponent->RemoveLooseGameplayTag(UUExtraAbilitySystemStatic::GetDeadStateTag());
+		}
+	}
+
+	if (UCapsuleComponent* Capsule = GetCapsuleComponent())
+	{
+		if (bDead)
+		{
+			CachedPawnCollisionResponse = Capsule->GetCollisionResponseToChannel(ECC_Pawn);
+			CachedWeaponTraceCollisionResponse = Capsule->GetCollisionResponseToChannel(ECC_GameTraceChannel1);
+
+			// 玩家之间可穿过死亡胶囊体，其也不再被武器扫描命中/锁定
+			Capsule->SetCollisionResponseToChannel(ECC_Pawn, ECR_Ignore);
+			Capsule->SetCollisionResponseToChannel(ECC_GameTraceChannel1, ECR_Ignore);
+		}
+		else
+		{
+			Capsule->SetCollisionResponseToChannel(ECC_Pawn, CachedPawnCollisionResponse);
+			Capsule->SetCollisionResponseToChannel(ECC_GameTraceChannel1, CachedWeaponTraceCollisionResponse);
+		}
+	}
+
+	if (bDead)
+	{
+		if (UCharacterMovementComponent* Movement = GetCharacterMovement())
+		{
+			Movement->StopMovementImmediately();
+		}
+	}
+	
+	if (APlayerController* PC = Cast<APlayerController>(GetController()); PC && PC->IsLocalController())
+	{
+		if (bDead)
+		{
+			DisableInput(PC);
+		}
+		else
+		{
+			EnableInput(PC);
+		}
+	}
+
+	// 头顶血条：死亡隐藏，复活恢复
+	if (GetNetMode() != NM_DedicatedServer && !IsLocallyControlledByPlayer())
+	{
+		SetStatusGaugeEnabled(!bDead);
+	}
+
+	OnDeathStateChanged(bDead);
+}
+
+void AExtraCharacter::ResolveRespawnTransform(FVector& OutLocation, FRotator& OutRotation) const
+{
+	if (const APlayerController* PC = Cast<APlayerController>(GetController()))
+	{
+		if (const AActor* StartSpot = PC->StartSpot.Get())
+		{
+			OutLocation = StartSpot->GetActorLocation();
+			OutRotation = StartSpot->GetActorRotation();
+			return;
+		}
+	}
+	
+	OutLocation = SpawnLocation;
+	OutRotation = SpawnRotation;
+}
+
+void AExtraCharacter::RespawnReset(const FVector& Location, const FRotator& Rotation)
+{
+	if (!HasAuthority())
+	{
+		return;
+	}
+
+	if (UCharacterMovementComponent* Movement = GetCharacterMovement())
+	{
+		Movement->StopMovementImmediately();
+		Movement->SetMovementMode(MOVE_Walking);
+	}
+
+	SetActorLocationAndRotation(Location, Rotation, false, nullptr, ETeleportType::TeleportPhysics);
+
+	// 战斗属性全重置：生命/耐力回满，护盾/能量清零
+	if (AbilitySystemComponent)
+	{
+		if (const UExtraGameAttributeSet* AttrSet = AbilitySystemComponent->GetSet<UExtraGameAttributeSet>())
+		{
+			AbilitySystemComponent->SetNumericAttributeBase(
+				UExtraGameAttributeSet::GetHealthAttribute(), AttrSet->GetMaxHealth());
+			AbilitySystemComponent->SetNumericAttributeBase(
+				UExtraGameAttributeSet::GetStaminaAttribute(), AttrSet->GetMaxStamina());
+			AbilitySystemComponent->SetNumericAttributeBase(
+				UExtraGameAttributeSet::GetShieldAttribute(), 0.f);
+			AbilitySystemComponent->SetNumericAttributeBase(
+				UExtraGameAttributeSet::GetEnergyValueAttribute(), 0.f);
+		}
+	}
+
+	SetDead(false);
 }

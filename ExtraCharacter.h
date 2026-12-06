@@ -28,6 +28,19 @@ public:
 	// ── GAS 初始化（由 Controller OnPossess 调用）─────────────
 	virtual void ServerSideInit();
 
+	// ── 死亡 / 复活 ─────────────────────────────────────────────
+	// 死亡状态：服务端 SetDead 权威置位，复制到各端驱动输入/碰撞/State.Dead 表现
+	bool IsDead() const { return bIsDead; }
+
+	// 服务端权威：进入/退出死亡
+	void SetDead(bool bDead);
+
+	// 复活点：优先 PC::StartSpot，缺失回落到 BeginPlay 记录的出生点
+	void ResolveRespawnTransform(FVector& OutLocation, FRotator& OutRotation) const;
+
+	// 服务端复活处理：停移动、传送、战斗属性全重置（生命/耐力满，护盾/能量 0）
+	void RespawnReset(const FVector& Location, const FRotator& Rotation);
+
 	// ── 组件访问器 ─────────────────────────────────────────────
 	UFUNCTION(BlueprintPure, Category = "Weapon")
 	UExtraGameWeaponComponent* GetWeaponComponent() const { return WeaponComponent; }
@@ -47,12 +60,20 @@ public:
 	virtual FGenericTeamId GetGenericTeamId() const override;
 
 	// 击飞推力：各端本地执行 LaunchCharacter。本地控制角色若只在服务端推，
-	// 会被客户端下一次 ServerMove 覆盖，所以必须 Multicast 到各端。
 	UFUNCTION(NetMulticast, Reliable)
 	void MulticastLaunchCharacter(const FVector& LaunchVelocity, bool bOverrideXY, bool bOverrideZ);
 
 protected:
 	virtual void BeginPlay() override;
+
+	// 各端本地表现：State.Dead loose tag、碰撞、本地输入、子类回调
+	void ApplyDeadState(bool bDead);
+
+	// 子类覆写：清/恢复自己的输入状态与计时器
+	virtual void OnDeathStateChanged(bool bDead) {}
+
+	UFUNCTION()
+	void OnRep_bIsDead();
 
 	// 这里处理WidgetComp尺寸配置，构造函数中无法实时读取BP中配置的新值
 	virtual void OnConstruction(const FTransform& Transform) override;
@@ -123,4 +144,16 @@ protected:
 private:
 	UPROPERTY(Replicated)
 	FGenericTeamId TeamID;
+
+	// 死亡状态：服务端置位后复制到各端，OnRep 在本地挂 State.Dead 并做表现
+	UPROPERTY(ReplicatedUsing = OnRep_bIsDead)
+	bool bIsDead = false;
+
+	// 服务端 BeginPlay 记录的出生 Transform（StartSpot 缺失时兜底）
+	FVector SpawnLocation = FVector::ZeroVector;
+	FRotator SpawnRotation = FRotator::ZeroRotator;
+
+	// 死亡时缓存的胶囊响应，复活时还原
+	ECollisionResponse CachedPawnCollisionResponse = ECR_Block;
+	ECollisionResponse CachedWeaponTraceCollisionResponse = ECR_Block;
 };

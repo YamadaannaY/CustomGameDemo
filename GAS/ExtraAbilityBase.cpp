@@ -13,6 +13,10 @@ UExtraAbilityBase::UExtraAbilityBase()
 	// 需要例外时派生类自行从 ActivationBlockedTags 中移除该 tag
 	ActivationBlockedTags.AddTag(UUExtraAbilitySystemStatic::GetUninterruptibleTag());
 
+	// 死亡期间所有 GA 都在激活前被拒；State.Dead 由角色死亡状态以 loose tag 挂在 ASC 上。
+	// （ActivationBlockedTags 读的是 ASC 的 tag count，DynamicAbilityTags 不参与判定）
+	ActivationBlockedTags.AddTag(UUExtraAbilitySystemStatic::GetDeadStateTag());
+
 	UninterruptibleTag = UUExtraAbilitySystemStatic::GetUninterruptibleTag();
 }
 

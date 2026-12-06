@@ -537,7 +537,6 @@ void UGA_Skill_02::PlayLandAttackLandMontage()
 
 void UGA_Skill_02::StopLandAttackLoopMontage()
 {
-	// 走 ASC 停止，模拟端才会同步；直连 AnimInstance 停不会复制
 	if (UAbilitySystemComponent* ASC = GetAbilitySystemComponentFromActorInfo())
 	{
 		if (LandAttackLoopMontage) { ASC->StopMontageIfCurrent(*LandAttackLoopMontage); }
