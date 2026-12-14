@@ -5,6 +5,7 @@
 #include "Abilities/Tasks/AbilityTask_WaitGameplayEvent.h"
 #include "Abilities/Tasks/AbilityTask_WaitInputPress.h"
 #include "Animation/AnimMontage.h"
+#include "ExtractGameCharacter/ExtraPlayerCharacter.h"
 #include "ExtractGameCharacter/UExtraAbilitySystemStatic.h"
 
 UGA_Combo::UGA_Combo() : ComboMontage(nullptr)
@@ -118,10 +119,20 @@ void UGA_Combo::TryCommitCombo()
 	if (!OwnerAnimInst) return;
 
 	//设置当前Montage Section的NextSection
-	OwnerAnimInst->Montage_SetNextSection(OwnerAnimInst->Montage_GetCurrentSection(ComboMontage),NextComboName,ComboMontage);
-	OwnerAnimInst->Montage_JumpToSection(NextComboName, ComboMontage);
+	const FName SectionToJump = NextComboName;
+	OwnerAnimInst->Montage_SetNextSection(OwnerAnimInst->Montage_GetCurrentSection(ComboMontage),SectionToJump,ComboMontage);
+	OwnerAnimInst->Montage_JumpToSection(SectionToJump, ComboMontage);
 
 	NextComboName=NAME_None;
+
+	// 模拟端不执行 GA，AI 的段跳要单独广播；玩家仍由输入复制在各端各自推进
+	if (AExtraPlayerCharacter* PlayerChar = GetOwningAvatarCharacter())
+	{
+		if (PlayerChar->HasAuthority() && !PlayerChar->IsPlayerControlled())
+		{
+			PlayerChar->Multicast_JumpComboSection(ComboMontage, SectionToJump);
+		}
+	}
 }
 
 FName UGA_Combo::GetCurrentComboSectionName() const

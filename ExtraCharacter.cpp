@@ -124,6 +124,12 @@ void AExtraCharacter::BeginPlay()
 		SpawnLocation = GetActorLocation();
 		SpawnRotation = GetActorRotation();
 	}
+	else if (GetLocalRole() == ROLE_SimulatedProxy && AbilitySystemComponent)
+	{
+		// AI 没有 PlayerController 的 AcknowledgePossession，模拟端需自行初始化 ASC，
+		// 才能通过 RepAnimMontageInfo 收到攻击/受击/倒地蒙太奇
+		AbilitySystemComponent->InitAbilityActorInfo(this, this);
+	}
 
 	// 把目标跳跃高度换算成起跳初速度：v = sqrt(2 * g * h)
 	if (UCharacterMovementComponent* Movement = GetCharacterMovement())
