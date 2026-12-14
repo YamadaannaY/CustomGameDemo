@@ -833,6 +833,14 @@ void UExtraGameplayAbility::UpdateLockOnWarpTarget()
 	// 否则服务端跑的是未 warp 的原始根位移，与客户端上报的位置相差上百 cm → 每帧 ClientAdjustPosition。
 	// 服务端读得到目标，因为锁定检测本身就跑在服务端（ULockOnComponent），结果再复制到各端。
 	const APawn* Pawn = Cast<APawn>(PlayerChar);
+
+	// AI 只在服务端跑 GA，模拟端没有同一份 warp target；只 warp 服务端会让两端根位移不一致。
+	// AI 由 AIController 负责朝向，两端都播原始根位移。
+	if (Pawn && !Pawn->IsPlayerControlled())
+	{
+		return;
+	}
+
 	const bool bRemoteServerInstance = Pawn && !Pawn->IsLocallyControlled();
 
 	UMotionWarpingComponent* MWC = PlayerChar->GetMotionWarpingComponent();

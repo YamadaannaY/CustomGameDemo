@@ -7,6 +7,8 @@
 #include "MotionWarpingComponent.h"
 #include "ExtraPlayerCharacter.generated.h"
 
+class UAnimMontage;
+
 // 松手时客户端判定出的动作意图。判定依赖客户端的输入时长与 TargetYaw，服务器算不出来，
 // 因此随 Server_SetMoveInputState 一并上传，由服务器执行与客户端相同的分支，各模拟端也使用服务端的权威值播对应动画。
 UENUM()
@@ -201,6 +203,14 @@ public:
 	UFUNCTION(Server, Reliable)
 	void Server_SetDodgeKeyHeld(bool bHeld);
 
+	// AI 的连招段跳通知：模拟端不执行 GA，需由权威端广播目标 Section
+	UFUNCTION(NetMulticast, Reliable)
+	void Multicast_JumpComboSection(UAnimMontage* ComboMontage, FName SectionName);
+
+	// 切换所有 AI 的感知开关（权威端执行）
+	UFUNCTION(Server, Reliable)
+	void Server_ToggleAIPerception();
+
 	// 持续按住攻击键的标记RPC发送
 	UFUNCTION(Server, Reliable)
 	void Server_SetHoldingAttack(bool bHolding);
@@ -263,6 +273,10 @@ private:
 
 	UPROPERTY(EditDefaultsOnly, Category="Project Custom|Input|Weapon")
 	UInputAction* DodgeAction;
+
+	// AI 感知开关按键（在 IMC 中映射具体按键）
+	UPROPERTY(EditDefaultsOnly, Category="Project Custom|Input")
+	UInputAction* ToggleAIPerceptionAction;
 
 	// 长按判定阈值（秒），超过此时间为重击，低于为轻击
 	UPROPERTY(EditDefaultsOnly, Category="Project Custom|Input|Weapon", meta=(ClampMin="0.1"))
@@ -368,6 +382,7 @@ private:
 	void OnUltimateStarted(const FInputActionValue& InputActionValue);
 	void OnDodgeStarted(const FInputActionValue& InputActionValue);
 	void OnDodgeCompleted(const FInputActionValue& InputActionValue);
+	void OnToggleAIPerception(const FInputActionValue& InputActionValue);
 
 	// 按住达到重击阈值时回调：进入长按状态，若段数已满则立即触发重击
 	void OnReachHeavyThreshold();

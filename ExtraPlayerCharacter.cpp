@@ -1,5 +1,7 @@
 #include "ExtraPlayerCharacter.h"
 #include "AbilitySystemBlueprintLibrary.h"
+#include "AI/ExtraAIController.h"
+#include "Animation/AnimInstance.h"
 #include "Animation/AnimMontage.h"
 #include "Camera/CameraComponent.h"
 #include "EnhancedInputSubsystems.h"
@@ -15,6 +17,7 @@
 #include "ExtractGameCharacter/WeaponSystem/ExtraGameAttributeSet.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/SpringArmComponent.h"
+#include "EngineUtils.h"
 #include "Net/UnrealNetwork.h"
 
 AExtraPlayerCharacter::AExtraPlayerCharacter(const FObjectInitializer& ObjectInitializer): Super(ObjectInitializer)
@@ -281,6 +284,49 @@ void AExtraPlayerCharacter::Server_SetDodgeKeyHeld_Implementation(bool bHeld)
 	}
 }
 
+void AExtraPlayerCharacter::Multicast_JumpComboSection_Implementation(UAnimMontage* ComboMontage, FName SectionName)
+{
+	// 服务端本地的 GA 已经跳过了
+	if (HasAuthority() || !ComboMontage || SectionName == NAME_None || !GetMesh())
+	{
+		return;
+	}
+
+	UAnimInstance* AnimInstance = GetMesh()->GetAnimInstance();
+	if (!AnimInstance)
+	{
+		return;
+	}
+
+	const FName CurrentSection = AnimInstance->Montage_GetCurrentSection(ComboMontage);
+	AnimInstance->Montage_SetNextSection(CurrentSection, SectionName, ComboMontage);
+	AnimInstance->Montage_JumpToSection(SectionName, ComboMontage);
+}
+
+void AExtraPlayerCharacter::Server_ToggleAIPerception_Implementation()
+{
+	UWorld* World = GetWorld();
+	if (!World)
+	{
+		return;
+	}
+
+	TArray<AExtraAIController*> AIControllers;
+	bool bAnyEnabled = false;
+	for (TActorIterator<AExtraAIController> It(World); It; ++It)
+	{
+		AIControllers.Add(*It);
+		bAnyEnabled |= It->IsPerceptionEnabled();
+	}
+
+	// 只要还有开启的就统一关闭，否则统一重新开启
+	const bool bNewEnabled = !bAnyEnabled;
+	for (AExtraAIController* AIController : AIControllers)
+	{
+		AIController->SetPerceptionEnabled(bNewEnabled);
+	}
+}
+
 void AExtraPlayerCharacter::Server_NotifySprintTurn_Implementation(float InTargetYaw)
 {
 	// 本地控制端已在 Move() 里起播，同实例 RPC 不再重复
@@ -471,6 +517,10 @@ void AExtraPlayerCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInp
 		InputComp->BindAction(UltimateAction, ETriggerEvent::Started, this, &ThisClass::OnUltimateStarted);
 		InputComp->BindAction(DodgeAction, ETriggerEvent::Started, this, &ThisClass::OnDodgeStarted);
 		InputComp->BindAction(DodgeAction, ETriggerEvent::Completed, this, &ThisClass::OnDodgeCompleted);
+		if (ToggleAIPerceptionAction)
+		{
+			InputComp->BindAction(ToggleAIPerceptionAction, ETriggerEvent::Started, this, &ThisClass::OnToggleAIPerception);
+		}
 	}
 
 }
@@ -1397,4 +1447,9 @@ void AExtraPlayerCharacter::OnDodgeCompleted(const FInputActionValue& InputActio
 	}
 
 	Server_SetDodgeKeyHeld(false);
+}
+
+void AExtraPlayerCharacter::OnToggleAIPerception(const FInputActionValue& InputActionValue)
+{
+	Server_ToggleAIPerception();
 }
