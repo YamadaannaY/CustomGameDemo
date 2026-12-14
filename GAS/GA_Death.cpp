@@ -11,10 +11,6 @@
 
 UGA_Death::UGA_Death()
 {
-	FGameplayTagContainer AssetTags;
-	AssetTags.AddTag(UUExtraAbilitySystemStatic::GetDeathEventTag());
-	SetAssetTags(AssetTags);
-	
 	FAbilityTriggerData TriggerData;
 	TriggerData.TriggerTag = UUExtraAbilitySystemStatic::GetDeathEventTag();
 	TriggerData.TriggerSource = EGameplayAbilityTriggerSource::GameplayEvent;

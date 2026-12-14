@@ -245,8 +245,9 @@ void AExtraProjectile::ApplyProjectileDamage(AActor* Victim) const
 			continue;
 		}
 
+		const float SegmentDamage = AttackPower * Segment.Coefficient;
 		SpecHandle.Data->SetSetByCallerMagnitude(
-			UUExtraAbilitySystemStatic::GetDamageSetByCallerTag(), -AttackPower * Segment.Coefficient);
+			UUExtraAbilitySystemStatic::GetDamageSetByCallerTag(), -SegmentDamage);
 
 		// 表现：第一段与第一个击飞段触发，其余段抑制（同一次命中的多段只发一次受击）
 		const bool bTriggerReaction = bFirstSegment || bKnockDownThisSegment;
@@ -263,20 +264,9 @@ void AExtraProjectile::ApplyProjectileDamage(AActor* Victim) const
 			SpecHandle.Data->SetSetByCallerMagnitude(UUExtraAbilitySystemStatic::GetHitReactionOverrideZTag(), Segment.bOverrideZ ? 1.f : 0.f);
 		}
 
-		// 飘字数值读结算前后的 Health/Shield 差值：护盾吸收、clamp 后的实际结果才准确
-		const float HealthBefore = TargetASC->GetNumericAttribute(UExtraGameAttributeSet::GetHealthAttribute());
-		const float ShieldBefore = TargetASC->GetNumericAttribute(UExtraGameAttributeSet::GetShieldAttribute());
-
+		// 飘字显示本次预期伤害：致死被 clamp、护盾吸收都不影响显示
 		SourceASC->ApplyGameplayEffectSpecToTarget(*SpecHandle.Data.Get(), TargetASC);
-
-		const float HealthAfter = TargetASC->GetNumericAttribute(UExtraGameAttributeSet::GetHealthAttribute());
-		const float ShieldAfter = TargetASC->GetNumericAttribute(UExtraGameAttributeSet::GetShieldAttribute());
-
-		// AI 血量归零会立刻回满（bRefillHealthOnZero），此时 HealthAfter 反而更大，
-		// 按「打空当前血量」计算，避免显示负数或 0
-		const float HealthLoss = HealthAfter > HealthBefore ? HealthBefore : HealthBefore - HealthAfter;
-		const float ShieldLoss = FMath::Max(0.f, ShieldBefore - ShieldAfter);
-		UUExtraAbilitySystemStatic::SendDamageNumberCue(Victim, HealthLoss + ShieldLoss);
+		UUExtraAbilitySystemStatic::SendDamageNumberCue(Victim, SegmentDamage);
 
 		bFirstSegment = false;
 	}

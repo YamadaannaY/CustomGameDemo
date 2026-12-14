@@ -23,22 +23,17 @@
 
 namespace
 {
-	// 应用一次伤害 Spec 并按前后属性差发飘字
+	// 应用一次伤害 Spec 并按「本次预期伤害」发飘字。
+	// 不能读 Health/Shield 前后差：致死伤害被 clamp 到 0 时只能显示剩余血量，
+	// 玩家应看到 GE 里 Data.Damage 原本的数值（护盾吸收 / 超杀都不影响显示）。
 	void ApplyDamageSpecAndReportCue(UAbilitySystemComponent* SourceASC, AActor* Target,
 		UAbilitySystemComponent* TargetASC, const FGameplayEffectSpec& Spec)
 	{
-		const float HealthBefore = TargetASC->GetNumericAttribute(UExtraGameAttributeSet::GetHealthAttribute());
-		const float ShieldBefore = TargetASC->GetNumericAttribute(UExtraGameAttributeSet::GetShieldAttribute());
-
 		SourceASC->ApplyGameplayEffectSpecToTarget(Spec, TargetASC);
 
-		const float HealthAfter = TargetASC->GetNumericAttribute(UExtraGameAttributeSet::GetHealthAttribute());
-		const float ShieldAfter = TargetASC->GetNumericAttribute(UExtraGameAttributeSet::GetShieldAttribute());
-
-		// AI 血量归零会立刻回满（bRefillHealthOnZero），特别考虑此情况
-		const float HealthLoss = HealthAfter > HealthBefore ? HealthBefore : HealthBefore - HealthAfter;
-		const float ShieldLoss = FMath::Max(0.f, ShieldBefore - ShieldAfter);
-		UUExtraAbilitySystemStatic::SendDamageNumberCue(Target, HealthLoss + ShieldLoss);
+		const float IntendedDamage = -Spec.GetSetByCallerMagnitude(
+			UUExtraAbilitySystemStatic::GetDamageSetByCallerTag(), false, 0.f);
+		UUExtraAbilitySystemStatic::SendDamageNumberCue(Target, FMath::Max(0.f, IntendedDamage));
 	}
 }
 
