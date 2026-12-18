@@ -89,12 +89,14 @@ struct FCombatCameraRequest
 	bool bLockLookInput = false;
 };
 
-// 相机旋转接管的阶段：None = 未接管；Blending = 过渡中；Holding = 过渡已完成（等待请求结束）
+// 相机旋转接管的阶段：None = 未接管；Blending = 过渡中；Holding = 过渡已完成（等待请求结束）；
+// Returning = 过渡中途被打断，正平滑转回 ControlRotation
 enum class EHijackPhase : uint8
 {
 	None,
 	Blending,
-	Holding
+	Holding,
+	Returning
 };
 
 /**
@@ -174,6 +176,7 @@ private:
 	void BeginRotationHijack(const FCombatCameraRequest& Request, int32 RequestId);
 
 	// 强制结束接管：清来源标记。写入权的交还由 UpdateBoomRotation 按臂偏移是否归零自然完成。
+	// 若仍处于 Blending，则丢弃中途朝向并进入 Returning 阶段平滑转回 ControlRotation。
 	void EndRotationHijack();
 
 	// 排查用：把当前接管 / 交还的关键朝向打成一行日志（由 CVar CombatCamera.Debug.Log 控制）。
@@ -198,6 +201,14 @@ private:
 	bool bHijackUseFacingBasis = false;
 	bool bHijackFrontFacing = false;
 	bool bHijackLockLook = false;
+	float HijackInterruptedBlendOutTime = 0.2f;
+
+	// 过渡中途被打断后 Returning 阶段的目标（打断瞬间的 ControlRotation）
+	FRotator HijackReturnRotation = FRotator::ZeroRotator;
+
+	// Holding 阶段平滑跟随的「角色朝向基准」（不含玩家 look 增量）。
+	// look 增量逐帧直接叠加，保证解锁 look 时输入响应与常态一致，不被平滑拖慢。
+	FRotator HijackSmoothedFacingRotation = FRotator::ZeroRotator;
 
 	// 冻结目标：不基于角色朝向时（仅锁 look）取进入瞬间的视角
 	FRotator HijackFrozenRotation = FRotator::ZeroRotator;

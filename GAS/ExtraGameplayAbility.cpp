@@ -120,7 +120,9 @@ void UExtraGameplayAbility::EndAbility(const FGameplayAbilitySpecHandle Handle,
 	}
 	
 	WarpSwitchBaseline.Reset();
-	ForwardOvershootCache.Reset();
+	UnbindOvershootMovementCheck();
+	ForwardOvershootModifier.Reset();
+	CurrentForwardOvershoot = FForwardOvershootPoint();
 
 	// 多段伤害调度：GA 结束即停止剩余段，避免断招后继续掉血
 	ClearDamageSequences();
@@ -689,8 +691,11 @@ void UExtraGameplayAbility::PerformAreaDamage(const FVector& CenterOffset, float
 
 	if (!bCenterOnLockTarget)
 	{
-		Center.X += CenterOffset.X;
-		Center.Y += CenterOffset.Y;
+		// CenterOffset 为角色局部空间（X=前、Y=右），按角色朝向 Yaw 旋转后叠加；Z 忽略
+		const float Yaw = Char->GetActorRotation().Yaw;
+		const FVector WorldOffset = FRotator(0.f, Yaw, 0.f).RotateVector(FVector(CenterOffset.X, CenterOffset.Y, 0.f));
+		Center.X += WorldOffset.X;
+		Center.Y += WorldOffset.Y;
 	}
 
 	// 收集半径内敌方存活单位（与 HeavyAttack 时停判定同口径：不同 Team + Health>0）
@@ -962,8 +967,14 @@ UExtraGameplayAbility::FForwardOvershootPoint UExtraGameplayAbility::ComputeForw
 		return Point;
 	}
 
+	const FVector TargetLocation = LockTarget->GetActorLocation();
+	Point.TargetLocation = TargetLocation;
+
 	// 冲刺方向 = 角色 → 目标（水平化）
-	Point.DashDir = LockTarget->GetActorLocation() - PlayerChar->GetActorLocation();
+	const FVector ToTarget = TargetLocation - PlayerChar->GetActorLocation();
+	const float TargetDistance2D = ToTarget.Size2D();
+
+	Point.DashDir = ToTarget;
 	Point.DashDir.Z = 0.f;
 	if (!Point.DashDir.Normalize())
 	{
@@ -973,9 +984,34 @@ UExtraGameplayAbility::FForwardOvershootPoint UExtraGameplayAbility::ComputeForw
 		Point.DashDir.Normalize();
 	}
 
+	// 起手与目标几乎重合时没有可判定的「穿过」方向（退化的朝向可能和实际相对位置相反），不参与判定
+	Point.bCanPassThrough = TargetDistance2D > 1.f;
+
+	// 侧向容差取双方胶囊半径之和：只有贴着目标本体穿过去才算真正穿过
+	float LateralTolerance = 0.f;
+	if (const ACharacter* PlayerAsChar = Cast<ACharacter>(PlayerChar))
+	{
+		if (const UCapsuleComponent* Capsule = PlayerAsChar->GetCapsuleComponent())
+		{
+			LateralTolerance += Capsule->GetScaledCapsuleRadius();
+		}
+	}
+	if (const ACharacter* TargetAsChar = Cast<ACharacter>(LockTarget))
+	{
+		if (const UCapsuleComponent* Capsule = TargetAsChar->GetCapsuleComponent())
+		{
+			LateralTolerance += Capsule->GetScaledCapsuleRadius();
+		}
+	}
+	if (LateralTolerance <= 0.f)
+	{
+		LateralTolerance = 100.f;
+	}
+	Point.PassThroughLateralTolerance = LateralTolerance;
+
 	// 落点 = 目标位置 + 冲刺方向 × OvershootDistance，即穿过目标后继续前进的距离。
 	// Z 取角色自身高度而非目标高度：只做水平位移，避免空中 / 高低差场景被拉到目标的垂直位置。
-	FVector WarpLocation = LockTarget->GetActorLocation() + Point.DashDir * OvershootDistance;
+	FVector WarpLocation = TargetLocation + Point.DashDir * OvershootDistance;
 	WarpLocation.Z = PlayerChar->GetActorLocation().Z;
 
 	// 位移上限：目标过远时钳到自身朝该方向的 MaxOvershootWarpDist 处
@@ -985,13 +1021,96 @@ UExtraGameplayAbility::FForwardOvershootPoint UExtraGameplayAbility::ComputeForw
 	}
 
 	Point.WarpLocation = WarpLocation;
-
-	// 落点相对目标的方向与冲刺方向同向 = 落在目标另一侧，即本次会穿过目标
-	FVector TargetToWarpLocation = WarpLocation - LockTarget->GetActorLocation();
-	TargetToWarpLocation.Z = 0.f;
-	Point.bPassThroughTarget = FVector::DotProduct(TargetToWarpLocation, Point.DashDir) > 0.f;
-
 	return Point;
+}
+
+bool UExtraGameplayAbility::CheckForwardOvershootPassThrough(const AExtraPlayerCharacter* PlayerChar)
+{
+	if (!PlayerChar || !CurrentForwardOvershoot.bCanPassThrough || CurrentForwardOvershoot.bPassedThroughTarget)
+	{
+		return CurrentForwardOvershoot.bPassedThroughTarget;
+	}
+
+	FVector ToPlayer = PlayerChar->GetActorLocation() - CurrentForwardOvershoot.TargetLocation;
+	ToPlayer.Z = 0.f;
+
+	// 沿冲刺方向的投影 > 0 说明角色位置已越过目标平面（起手时该值为负，在目标身前）
+	const float AlongDash = FVector::DotProduct(ToPlayer, CurrentForwardOvershoot.DashDir);
+	if (AlongDash <= 0.f)
+	{
+		return false;
+	}
+
+	// 侧向偏差超过双方胶囊半径之和不算穿过（被撞偏 / 从旁边绕过去）
+	const FVector Lateral = ToPlayer - CurrentForwardOvershoot.DashDir * AlongDash;
+	if (Lateral.Size() > CurrentForwardOvershoot.PassThroughLateralTolerance)
+	{
+		return false;
+	}
+
+	CurrentForwardOvershoot.bPassedThroughTarget = true;
+	SetForwardOvershootStateTag(true);
+	return true;
+}
+
+void UExtraGameplayAbility::BindOvershootMovementCheck()
+{
+	if (OvershootMovementBoundChar.IsValid())
+	{
+		return;
+	}
+
+	if (AExtraPlayerCharacter* PlayerChar = GetOwningAvatarCharacter())
+	{
+		PlayerChar->OnCharacterMovementUpdated.AddDynamic(this, &ThisClass::OnCharacterMovementUpdatedForOvershoot);
+		OvershootMovementBoundChar = PlayerChar;
+	}
+}
+
+void UExtraGameplayAbility::UnbindOvershootMovementCheck()
+{
+	if (AExtraPlayerCharacter* PlayerChar = OvershootMovementBoundChar.Get())
+	{
+		PlayerChar->OnCharacterMovementUpdated.RemoveDynamic(this, &ThisClass::OnCharacterMovementUpdatedForOvershoot);
+	}
+	OvershootMovementBoundChar.Reset();
+}
+
+void UExtraGameplayAbility::OnCharacterMovementUpdatedForOvershoot(float DeltaSeconds, FVector OldLocation, FVector OldVelocity)
+{
+	AExtraPlayerCharacter* PlayerChar = GetOwningAvatarCharacter();
+	if (!PlayerChar)
+	{
+		ForwardOvershootModifier.Reset();
+		CurrentForwardOvershoot = FForwardOvershootPoint();
+		UnbindOvershootMovementCheck();
+		return;
+	}
+
+	const URootMotionModifier_Warp* Mod = ForwardOvershootModifier.Get();
+	const ERootMotionModifierState ModState = Mod ? Mod->GetState() : ERootMotionModifierState::Disabled;
+	const bool bModifierUsable = Mod && (ModState == ERootMotionModifierState::Active || ModState == ERootMotionModifierState::Waiting);
+
+	// 蒙太奇停播 / 切段后 MW 不再收到根运动更新，残留 modifier 不会自己变成 MarkedForRemoval，
+	// 这里以「modifier 状态正常 && 承载它的蒙太奇仍在播」为准收尾
+	const UAnimMontage* SourceMontage = Mod ? Cast<UAnimMontage>(Mod->Animation.Get()) : nullptr;
+	const UAnimInstance* AnimInst = PlayerChar->GetMesh() ? PlayerChar->GetMesh()->GetAnimInstance() : nullptr;
+	const bool bMontagePlaying = SourceMontage && AnimInst && AnimInst->Montage_IsPlaying(SourceMontage);
+
+	if (!bModifierUsable || !bMontagePlaying)
+	{
+		// 区间结束：停判定并解绑；穿透 Tag 保留到下一段区间开始或 GA 结束再清
+		ForwardOvershootModifier.Reset();
+		CurrentForwardOvershoot = FForwardOvershootPoint();
+		UnbindOvershootMovementCheck();
+		return;
+	}
+
+	// 本帧根运动（含 MW 修正）已落到角色位置：按真实位置判定是否越过锁定目标
+	if (ModState == ERootMotionModifierState::Active)
+	{
+		CheckForwardOvershootPassThrough(PlayerChar);
+	}
 }
 
 void UExtraGameplayAbility::SetForwardOvershootStateTag(bool bActive)
@@ -1010,24 +1129,46 @@ void UExtraGameplayAbility::SetForwardOvershootStateTag(bool bActive)
 
 void UExtraGameplayAbility::UpdateForwardOvershootWarpTarget(const AExtraPlayerCharacter* PlayerChar, UMotionWarpingComponent* MWC, const AActor* LockTarget)
 {
-	// 找出当前在跑的穿透区间（一次激活里同一时刻只会有一段）
+	// 找出当前在跑的穿透区间（一次激活里同一时刻只会有一段）。
+	// 优先匹配当前正在播的蒙太奇，避免切段时抓到上一段残留的 modifier。
 	URootMotionModifier_Warp* OvershootMod = nullptr;
+	const UAnimInstance* AnimInst = (PlayerChar && PlayerChar->GetMesh()) ? PlayerChar->GetMesh()->GetAnimInstance() : nullptr;
+	const UAnimMontage* ActiveMontage = AnimInst ? AnimInst->GetCurrentActiveMontage() : nullptr;
+
 	for (URootMotionModifier* Mod : MWC->GetModifiers())
 	{
 		URootMotionModifier_Warp* WarpMod = Cast<URootMotionModifier_Warp>(Mod);
-		if (WarpMod && WarpMod->WarpTargetName == ForwardOvershootTargetName)
+		if (!WarpMod || WarpMod->WarpTargetName != ForwardOvershootTargetName)
+		{
+			continue;
+		}
+
+		const ERootMotionModifierState ModState = WarpMod->GetState();
+		if (ModState == ERootMotionModifierState::MarkedForRemoval || ModState == ERootMotionModifierState::Disabled)
+		{
+			continue;
+		}
+
+		if (ActiveMontage && WarpMod->Animation.Get() == ActiveMontage)
 		{
 			OvershootMod = WarpMod;
 			break;
+		}
+
+		if (!OvershootMod)
+		{
+			OvershootMod = WarpMod;
 		}
 	}
 
 	if (!OvershootMod)
 	{
-		// 区间已结束：清缓存、移除 target 与穿透条件 Tag，避免下一段读到旧状态
-		ForwardOvershootCache.Reset();
+		// 区间已结束：清缓存、移除 target 与移动后判定绑定。
+		// 已判定的穿透 Tag 不在这里立刻清（收尾帧的移动判定可能晚于本回调），留到下一段区间开始或 GA 结束清除。
+		ForwardOvershootModifier.Reset();
+		CurrentForwardOvershoot = FForwardOvershootPoint();
+		UnbindOvershootMovementCheck();
 		MWC->RemoveWarpTarget(ForwardOvershootTargetName);
-		SetForwardOvershootStateTag(false);
 		return;
 	}
 
@@ -1036,20 +1177,22 @@ void UExtraGameplayAbility::UpdateForwardOvershootWarpTarget(const AExtraPlayerC
 		return;
 	}
 
-	// 区间开头算一次方向与落点，之后固定，不再跟随目标移动
-	FForwardOvershootPoint* Cached = ForwardOvershootCache.Find(OvershootMod);
-	if (!Cached)
+	if (ForwardOvershootModifier.Get() != OvershootMod)
 	{
-		Cached = &ForwardOvershootCache.Add(OvershootMod, ComputeForwardOvershootPoint(PlayerChar, LockTarget));
-
-		// 落点越过目标才挂条件 Tag（供相机等按「是否会穿身」条件触发）
-		SetForwardOvershootStateTag(Cached->bPassThroughTarget);
+		// 新区间开始：清掉上一段区间可能残留的穿透 Tag，按此刻方向与落点建立本次缓存
+		ForwardOvershootModifier = OvershootMod;
+		SetForwardOvershootStateTag(false);
+		CurrentForwardOvershoot = ComputeForwardOvershootPoint(PlayerChar, LockTarget);
+		BindOvershootMovementCheck();
 	}
+
+	// 每帧更新前用当前真实位置兜底判一次（移动完成回调漏帧时补上）
+	CheckForwardOvershootPassThrough(PlayerChar);
 
 	FMotionWarpingTarget Target;
 	Target.Name = ForwardOvershootTargetName;
-	Target.Location = Cached->WarpLocation;
-	Target.Rotation = FRotationMatrix::MakeFromX(Cached->DashDir).Rotator();
+	Target.Location = CurrentForwardOvershoot.WarpLocation;
+	Target.Rotation = FRotationMatrix::MakeFromX(CurrentForwardOvershoot.DashDir).Rotator();
 
 	MWC->AddOrUpdateWarpTarget(Target);
 }

@@ -55,7 +55,7 @@ struct FAreaCheckData : public FGameplayAbilityTargetData
 	// 圆心来源。Inherit 时由 GA 的 bAreaDamageUseLockTargetAsCenter 决定
 	EAreaCenterMode CenterMode = EAreaCenterMode::Inherit;
 
-	// 圆心相对角色位置的偏移（仅 XY 生效，Z 忽略、沿用角色高度）。LockTarget 模式下忽略
+	// 圆心相对角色位置的偏移（角色局部空间：X=前、Y=右，按朝向旋转；Z 忽略、沿用角色高度）。LockTarget 模式下忽略
 	FVector CenterOffset = FVector::ZeroVector;
 
 	// 检测半径（cm）。<=0 表示沿用 GA 自身配置的 AreaDamageRadius

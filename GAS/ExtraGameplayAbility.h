@@ -116,22 +116,39 @@ protected:
 	UPROPERTY(EditDefaultsOnly, Category = "LockOn|ForwardOvershoot", meta = (EditCondition = "bEnableForwardOvershoot"))
 	float MaxOvershootWarpDist = 600.f;
 
-	// 穿透区间生效期间挂载的状态 Tag：区间开头判定「落点越过目标」时置位，供 ANS_CombatCamera
-	// 之类做条件触发；区间结束或 GA 结束兜底清除。留空则不挂。
+	// 穿透区间生效期间的状态 Tag：按角色真实位移判定「已越过锁定目标」时才置位，
+	// 供 ANS_CombatCamera 之类做条件触发；下一段穿透区间开始或 GA 结束兜底清除。留空则不挂。
 	UPROPERTY(EditDefaultsOnly, Category = "LockOn|ForwardOvershoot", meta = (EditCondition = "bEnableForwardOvershoot"))
 	FGameplayTag ForwardOvershootStateTag;
 
-	// 穿透区间的方向与落点
+	// 穿透区间的方向、落点与实测判定数据（区间开头算一次后固定）
 	struct FForwardOvershootPoint
 	{
 		FVector DashDir = FVector::ZeroVector;
 		FVector WarpLocation = FVector::ZeroVector;
-		// 落点是否越过目标（即本次会穿身）
-		bool bPassThroughTarget = false;
+		// 区间开头锁定的目标位置：落点计算与穿过判定共用同一基准（目标中途移走/死亡也不换基准）
+		FVector TargetLocation = FVector::ZeroVector;
+		// 侧向容差（双方胶囊半径之和）：偏离冲刺轴太远不算从目标身上穿过
+		float PassThroughLateralTolerance = 0.f;
+		// 起手与目标几乎重合时无法定义「穿过」方向，不参与判定
+		bool bCanPassThrough = false;
+		// 实际位移是否已经越过目标
+		bool bPassedThroughTarget = false;
 	};
 
 	// 按当前锁定目标算出本段穿透的方向与落点（含位移上限钳制）。返回的 DashDir 长度为 0 表示无有效方向。
 	FForwardOvershootPoint ComputeForwardOvershootPoint(const AExtraPlayerCharacter* PlayerChar, const AActor* LockTarget) const;
+
+	// 用角色当前真实位置判定是否已真正穿过锁定目标；通过则置位穿透 Tag
+	bool CheckForwardOvershootPassThrough(const AExtraPlayerCharacter* PlayerChar);
+
+	// 角色移动完成回调（根运动落地之后）：按本步移动后的真实位置判定穿透，并在区间结束时收尾
+	UFUNCTION()
+	void OnCharacterMovementUpdatedForOvershoot(float DeltaSeconds, FVector OldLocation, FVector OldVelocity);
+
+	// 绑定 / 解绑角色移动完成回调
+	void BindOvershootMovementCheck();
+	void UnbindOvershootMovementCheck();
 
 	// 同步穿透条件 Tag（用 count 置 0/1，避免 loose tag 计数累加残留）
 	void SetForwardOvershootStateTag(bool bActive);
@@ -142,13 +159,17 @@ protected:
 	// 写入穿透区间的 warp target；区间首次出现时算一次方向与落点并缓存
 	void UpdateForwardOvershootWarpTarget(const AExtraPlayerCharacter* PlayerChar, UMotionWarpingComponent* MWC, const AActor* LockTarget);
 
+	// 当前穿透区间的 modifier 与方向/落点缓存（一次激活里同一时刻只会有一段）
+	TWeakObjectPtr<URootMotionModifier_Warp> ForwardOvershootModifier;
+	FForwardOvershootPoint CurrentForwardOvershoot;
+
+	// 已绑定移动完成回调的角色
+	TWeakObjectPtr<AExtraPlayerCharacter> OvershootMovementBoundChar;
+
 	// 每个 MW modifier 的位移/旋转开关在 NMS 区间开始时复制而来。
 	// 这里记录首次见到的原始值作为基准，每帧只在基准之上做「关闭」，不主动「开启」——
 	// 记录前后摇区间在 NMS 的勾选设置，如果取消 Warp Translation 就能只转向不追击。
 	TMap<TWeakObjectPtr<URootMotionModifier_Warp>, TPair<bool, bool>> WarpSwitchBaseline;
-
-	// 每个穿透区间（modifier）开头锁定的方向与落点
-	TMap<TWeakObjectPtr<URootMotionModifier_Warp>, FForwardOvershootPoint> ForwardOvershootCache;
 
 	// MW 每帧更新 modifier 之前的回调，是设置 modifier 开关的时机
 	// （NMS 区间开始时才创建 modifier 并把开关拷回默认值，不能只在激活时设一次）
@@ -260,7 +281,7 @@ protected:
 	virtual FGameplayTag GetAreaDamageTriggerTag() const;
 
 	// 收集圆心半径内敌方存活单位并统一结算伤害（Debug 开启时附带可视化）。
-	// CenterMode 决定圆心：Inherit→按 bAreaDamageUseLockTargetAsCenter 解析；Owner→角色位置+CenterOffset（XY 偏移，Z 忽略）；
+	// CenterMode 决定圆心：Inherit→按 bAreaDamageUseLockTargetAsCenter 解析；Owner→角色位置+CenterOffset（局部空间 X前/Y右，按朝向旋转，Z 忽略）；
 	// LockTarget→锁定目标位置（无锁定回退角色位置）。Radius <=0 时回退到 AreaDamageRadius。
 	// 内部事件回调调用；子类也可在无 Notify 的时机手动触发（注意只应权威端执行）。
 	void PerformAreaDamage(const FVector& CenterOffset = FVector::ZeroVector, float Radius = 0.f,

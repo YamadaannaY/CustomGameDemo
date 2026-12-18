@@ -5,6 +5,19 @@
 #include "HAL/IConsoleManager.h"
 #include "ExtractGameCharacter/ExtraPlayerCharacter.h"
 
+namespace
+{
+	float CalcHijackAlpha(float Elapsed, float BlendTime)
+	{
+		return (BlendTime > KINDA_SMALL_NUMBER) ? FMath::Clamp(Elapsed / BlendTime, 0.f, 1.f) : 1.f;
+	}
+
+	float CalcHijackInterpSpeed(float BlendTime)
+	{
+		return (BlendTime > KINDA_SMALL_NUMBER) ? (1.f / BlendTime) : 10.f;
+	}
+}
+
 // ── 调试控制台变量：PIE 里实时覆盖战斗相机参数，找到满意值后抄回 ANS ──
 static TAutoConsoleVariable<int32> CVarCombatCameraDebugOverride(
 	TEXT("CombatCamera.Debug.Override"),
@@ -66,6 +79,8 @@ void UCombatCameraComponent::BeginPlay()
 	// 读取初始值
 	if (CameraBoom)
 	{
+		// 空闲时由 UpdateBoomRotation 早退，不再逐帧重设，这里确保初始就交还给玩家输入
+		CameraBoom->bUsePawnControlRotation = true;
 		BaseArmLength = CameraBoom->TargetArmLength;
 		CurrentArmLength = BaseArmLength;
 	}
@@ -249,6 +264,15 @@ void UCombatCameraComponent::UpdateBoomRotation(float DeltaTime, const FCombatCa
 	//是否应该继续持有接管权
 	const bool bArmOffsetHeld = IsArmOffsetHeld();
 
+	// 空闲且已交还写入权：无接管、回退或臂偏移时跳过本帧解算
+	if (!bWantHijack && !bArmOffsetHeld && !bBoomOwned
+		&& HijackRequestId == INDEX_NONE && HijackPhase == EHijackPhase::None)
+	{
+		return;
+	}
+
+	APlayerController* PC = GetOwningPlayerController();
+
 	//接管已经结束，重置HijackId
 	if (!bWantHijack)
 	{
@@ -264,60 +288,83 @@ void UCombatCameraComponent::UpdateBoomRotation(float DeltaTime, const FCombatCa
 		BeginRotationHijack(*ActiveReq, ActiveReqId);
 	}
 
+	const bool bReturningThisFrame = (HijackPhase == EHijackPhase::Returning);
+
 	// 接管在整个请求窗口内都持有臂朝向：FacingBasis 要逐帧跟随角色转身，LockLook 要一直钉住
 	// 进入时的视角，即窗口内持续锁定Boom旋转
 	FRotator BoomBase = FRotator::ZeroRotator;
 	if (bWantHijack)
 	{
 		// 角色朝向基准 → 目标随角色转身逐帧变化；否则目标固定（进入瞬间的视角）
-		FRotator Target = bHijackUseFacingBasis
+		const FRotator FacingTarget = bHijackUseFacingBasis
 			? GetCharacterFacingRotation(bHijackFrontFacing) //是否开启前向180旋转
 			: HijackFrozenRotation;
 
 		// 「角色朝向基准 + 允许 look」时把玩家进入接管后转过的角度叠在目标上：否则这几秒过渡里转视角毫无反应，过渡结束还会被一次性抹掉。
-		if (bHijackUseFacingBasis && !bHijackLockLook)
-		{
-			if (const APlayerController* PC = GetOwningPlayerController())
-			{
-				Target = (Target + (PC->GetControlRotation() - HijackEnterControlRotation).GetNormalized()).GetNormalized();
-			}
-		}
-		
-		// 已就位：目标随角色逐帧变化，用平滑跟随
+		const bool bAllowLook = bHijackUseFacingBasis && !bHijackLockLook && PC != nullptr;
+		const FRotator LookDelta = bAllowLook
+			? (PC->GetControlRotation() - HijackEnterControlRotation).GetNormalized()
+			: FRotator::ZeroRotator;
+
+		// 已就位：朝向基准用平滑跟随去追随角色转身
 		if (HijackPhase == EHijackPhase::Holding)
 		{
-			// 起点取「上次写出去的值」而不是组件旋转，否则角色转身角度也会参与跟随位置计算
-			const FRotator CurrentBoom = GetLastBoomBaseRotation();
-			const float FollowSpeed = (HijackBlendTime > KINDA_SMALL_NUMBER) ? (1.f / HijackBlendTime) : 10.f;
-			BoomBase = FMath::RInterpTo(CurrentBoom, Target, DeltaTime, FollowSpeed);
+			const float FollowSpeed = CalcHijackInterpSpeed(HijackBlendTime);
+			if (bAllowLook)
+			{
+				// look 增量逐帧直接叠加，不走平滑跟随，输入响应与常态一致
+				HijackSmoothedFacingRotation = FMath::RInterpTo(HijackSmoothedFacingRotation, FacingTarget, DeltaTime, FollowSpeed);
+				BoomBase = (HijackSmoothedFacingRotation + LookDelta).GetNormalized();
+			}
+			else
+			{
+				// 起点取「上次写出去的值」而不是组件旋转，否则角色转身角度也会参与跟随位置计算
+				const FRotator CurrentBoom = GetLastBoomBaseRotation();
+				BoomBase = FMath::RInterpTo(CurrentBoom, FacingTarget, DeltaTime, FollowSpeed);
+			}
 		}
 		else
 		{
 			// 进入时的过渡用 Slerp + 显式进度而非指数插值：TransitionTime 内一定转完
+			const FRotator Target = (FacingTarget + LookDelta).GetNormalized();
 			HijackElapsed += DeltaTime;
-			const float Alpha = (HijackBlendTime > KINDA_SMALL_NUMBER)
-				? FMath::Clamp(HijackElapsed / HijackBlendTime, 0.f, 1.f)
-				: 1.f;
+			const float Alpha = CalcHijackAlpha(HijackElapsed, HijackBlendTime);
 			BoomBase = FQuat::Slerp(HijackStartRotation.Quaternion(), Target.Quaternion(), Alpha).Rotator();
 
 			if (Alpha >= 1.f)
 			{
 				// 切到 Holding：之后改用平滑跟随去追随角色变化的目标，不再重跑这段 Slerp 过渡
+				HijackSmoothedFacingRotation = FacingTarget;
 				HijackPhase = EHijackPhase::Holding;
 			}
+		}
+	}
+	//过渡中途被打断：沿原路平滑转回打断瞬间的 ControlRotation，收敛后再交还写入权
+	else if (bReturningThisFrame)
+	{
+		HijackElapsed += DeltaTime;
+		const float Alpha = CalcHijackAlpha(HijackElapsed, HijackBlendTime);
+		BoomBase = FQuat::Slerp(HijackStartRotation.Quaternion(), HijackReturnRotation.Quaternion(), Alpha).Rotator();
+
+		if (Alpha >= 1.f)
+		{
+			BoomBase = HijackReturnRotation;
+			if (PC)
+			{
+				PC->SetControlRotation(HijackReturnRotation);
+			}
+			HijackPhase = EHijackPhase::None;
 		}
 	}
 	//不接管时，可以叠加玩家当前的look输入，具体叠加方法为直接将相机Base值取为当前朝向
 	else
 	{
 		// 基础朝向先取玩家视角：这样臂旋转偏移时基于它再偏移
-		BoomBase = GetOwningPlayerController()
-			? GetOwningPlayerController()->GetControlRotation()
-			: CameraBoom->GetComponentRotation();
+		BoomBase = PC ? PC->GetControlRotation() : CameraBoom->GetComponentRotation();
 	}
 
 	//接管状态下不允许玩家输入，直接叠加
-	if (bWantHijack || bArmOffsetHeld)
+	if (bWantHijack || bArmOffsetHeld || bReturningThisFrame)
 	{
 		LastBoomWorldRotation = (BoomBase + CurrentArmRotationOffset).GetNormalized();
 		CameraBoom->bUsePawnControlRotation = false;
@@ -334,7 +381,7 @@ void UCombatCameraComponent::UpdateBoomRotation(float DeltaTime, const FCombatCa
 			// 交还写入权：把上一次真正写出去的朝向还原成「基准」后折进 ControlRotation。
 			// 不能读组件旋转——它是相对父级的，角色在两次写入之间转动会让它漂移（没有勾选Lock的情况下）；
 			// 也不能直接写合成朝向——那会让臂旋转偏移叠加两次（见 GetLastBoomBaseRotation）。
-			if (APlayerController* PC = GetOwningPlayerController())
+			if (PC)
 			{
 				PC->SetControlRotation(GetLastBoomBaseRotation());
 			}
@@ -362,6 +409,7 @@ void UCombatCameraComponent::BeginRotationHijack(const FCombatCameraRequest& Req
 	bHijackUseFacingBasis = Request.bUseCharacterFacingBasis;
 	bHijackFrontFacing = Request.bFrontFacingBasis;
 	bHijackLockLook = Request.bLockLookInput;
+	HijackInterruptedBlendOutTime = Request.InterruptedBlendOutTime;
 
 	//  过渡起点、以及「玩家 look 基准」的选取：
 	//  臂正由本组件写（bBoomOwned）→ 用本组件最后写出去的那个朝向。此时 ControlRotation 可能是锁
@@ -403,6 +451,30 @@ void UCombatCameraComponent::BeginRotationHijack(const FCombatCameraRequest& Req
 void UCombatCameraComponent::EndRotationHijack()
 {
 	LogDebugState(TEXT("Hijack-End"));
+
+	// 已在回退途中：不打断，让 Returning 阶段自然收敛后再交还
+	if (HijackPhase == EHijackPhase::Returning)
+	{
+		return;
+	}
+
+	// 过渡尚未完成就被打断：LastBoomWorldRotation 停在 Slerp 中途姿态——既未对齐目标，
+	// 又因四元数插值带有非零 Roll，直接写进 ControlRotation 会永久歪斜。
+	// 改为丢弃中途朝向，继续持有弹簧臂并平滑转回打断瞬间的 ControlRotation。
+	if (HijackPhase == EHijackPhase::Blending && bBoomOwned)
+	{
+		if (APlayerController* PC = GetOwningPlayerController())
+		{
+			HijackStartRotation = GetLastBoomBaseRotation();
+			HijackReturnRotation = PC->GetControlRotation();
+			HijackBlendTime = HijackInterruptedBlendOutTime;
+			HijackElapsed = 0.f;
+			HijackPhase = EHijackPhase::Returning;
+			HijackRequestId = INDEX_NONE;
+			LogDebugState(TEXT("Hijack-Return"));
+			return;
+		}
+	}
 
 	// 接管一结束就把臂朝向折进 ControlRotation——不能等到「交还写入权」那一步。
 	// 臂旋转偏移还在淡出时我们仍然持有臂，而下一帧 BoomBase 会立刻回落到 ControlRotation；

@@ -22,7 +22,7 @@ public:
 	UPROPERTY(EditAnywhere, Category = "Area Check")
 	EAreaCenterMode CenterMode = EAreaCenterMode::Inherit;
 
-	// 圆心相对角色位置的偏移（仅 XY 生效，Z 忽略）。仅 CenterMode=Owner 时可配置
+	// 圆心相对角色位置的偏移（角色局部空间：X=前、Y=右，按角色朝向旋转；Z 忽略）。仅 CenterMode=Owner 时可配置
 	UPROPERTY(EditAnywhere, Category = "Area Check", meta = (EditCondition = "CenterMode == EAreaCenterMode::Owner"))
 	FVector CenterOffset = FVector::ZeroVector;
 
