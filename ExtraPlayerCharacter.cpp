@@ -68,6 +68,16 @@ void AExtraPlayerCharacter::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>
 	DOREPLIFETIME_CONDITION(AExtraPlayerCharacter,InputDirection,COND_SkipOwner);
 }
 
+void AExtraPlayerCharacter::SetAIControllerMoveInput(bool bHasInput)
+{
+	if (!HasAuthority() || bHasMoveInput == bHasInput)
+	{
+		return;
+	}
+
+	bHasMoveInput = bHasInput;
+}
+
 void AExtraPlayerCharacter::Server_SetMoveInputState_Implementation(bool bNewHasMoveInput, EMoveReleaseAction ReleaseAction, float InTargetYaw)
 {
 	/**	本地输入算出来的值，抄写到服务端	**/

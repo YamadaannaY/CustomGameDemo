@@ -1,7 +1,10 @@
 #include "ExtraAIController.h"
 #include "Abilities/GameplayAbility.h"
+#include "BehaviorTree/BlackboardComponent.h"
+#include "BrainComponent.h"
 #include "Engine/World.h"
 #include "ExtractGameCharacter/ExtraCharacter.h"
+#include "ExtractGameCharacter/ExtraPlayerCharacter.h"
 #include "ExtractGameCharacter/GAS/ExtraAbilitySystemComponent.h"
 #include "ExtractGameCharacter/UExtraAbilitySystemStatic.h"
 #include "GameFramework/PlayerController.h"
@@ -17,9 +20,9 @@ void AExtraAIController::OnPossess(APawn* InPawn)
 {
 	Super::OnPossess(InPawn);
 
-	if (AExtraCharacter* Character = Cast<AExtraCharacter>(InPawn))
+	if (AExtraCharacter* AICharacter = Cast<AExtraCharacter>(InPawn))
 	{
-		Character->ServerSideInit();
+		AICharacter->ServerSideInit();
 	}
 
 	Target.Reset();
@@ -27,6 +30,16 @@ void AExtraAIController::OnPossess(APawn* InPawn)
 	LastTargetRefreshTime = -1000.f;
 	LastPathRequestTime = -1000.f;
 	LastAttackPressTime = -1000.f;
+
+	if (BehaviorTreeAsset && HasAuthority())
+	{
+		RunBehaviorTree(BehaviorTreeAsset);
+		SyncPerceptionToBlackboard();
+	}
+	else if (HasAuthority() && !bUseLegacyControllerLogic)
+	{
+		UE_LOG(LogTemp, Warning, TEXT("[ExtraAIController] 未配置 BehaviorTreeAsset 且旧 C++ 逻辑已关闭，AI 不会行动"));
+	}
 }
 
 void AExtraAIController::OnUnPossess()
@@ -45,14 +58,14 @@ AExtraCharacter* AExtraAIController::GetControlledCharacter() const
 
 UExtraAbilitySystemComponent* AExtraAIController::GetControlledASC() const
 {
-	const AExtraCharacter* Character = GetControlledCharacter();
-	return Character ? Cast<UExtraAbilitySystemComponent>(Character->GetAbilitySystemComponent()) : nullptr;
+	const AExtraCharacter* AICharacter = GetControlledCharacter();
+	return AICharacter ? Cast<UExtraAbilitySystemComponent>(AICharacter->GetAbilitySystemComponent()) : nullptr;
 }
 
 bool AExtraAIController::IsControlledCharacterDead() const
 {
-	const AExtraCharacter* Character = GetControlledCharacter();
-	return !Character || Character->IsDead();
+	const AExtraCharacter* AICharacter = GetControlledCharacter();
+	return !AICharacter || AICharacter->IsDead();
 }
 
 bool AExtraAIController::IsReactionActive() const
@@ -73,8 +86,28 @@ bool AExtraAIController::IsReactionActive() const
 			continue;
 		}
 
-		const FGameplayTagContainer& Tags = Spec.Ability->GetAssetTags();
-		if (Tags.HasTagExact(HitReactTag) || Tags.HasTagExact(KnockDownTag))
+		const FGameplayTagContainer& _Tags = Spec.Ability->GetAssetTags();
+		if (_Tags.HasTagExact(HitReactTag) || _Tags.HasTagExact(KnockDownTag))
+		{
+			return true;
+		}
+	}
+
+	return false;
+}
+
+bool AExtraAIController::IsBasicAttackActive() const
+{
+	const UExtraAbilitySystemComponent* ASC = GetControlledASC();
+	if (!ASC)
+	{
+		return false;
+	}
+
+	const FGameplayTag BasicAttackTag = UUExtraAbilitySystemStatic::GetBasicAttackAbilityTag();
+	for (const FGameplayAbilitySpec& Spec : ASC->GetActivatableAbilities())
+	{
+		if (Spec.IsActive() && Spec.Ability && Spec.Ability->GetAssetTags().HasTagExact(BasicAttackTag))
 		{
 			return true;
 		}
@@ -86,6 +119,19 @@ bool AExtraAIController::IsReactionActive() const
 void AExtraAIController::Tick(float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
+
+	// 行为树接管后只同步寻路状态给 ABP，不再运行旧的 C++ 决策逻辑
+	const UBrainComponent* Brain = GetBrainComponent();
+	const bool bTreeRunning = Brain && Brain->IsRunning();
+	if (bTreeRunning)
+	{
+		SetMoveInputActive(GetMoveStatus() == EPathFollowingStatus::Moving);
+	}
+
+	if (!bUseLegacyControllerLogic || bTreeRunning)
+	{
+		return;
+	}
 
 	if (!HasAuthority() || !bPerceptionEnabled || IsControlledCharacterDead() || IsReactionActive())
 	{
@@ -110,15 +156,18 @@ void AExtraAIController::Tick(float DeltaSeconds)
 	}
 
 	const float Distance2D = FVector::Dist2D(GetPawn()->GetActorLocation(), TargetActor->GetActorLocation());
-	if (Distance2D > DetectRange)
+	const bool bAttackActive = IsBasicAttackActive();
+	if (!bAttackActive && Distance2D > DetectRange)
 	{
 		Target.Reset();
 		StopChase();
 		return;
 	}
 
-	if (Distance2D <= AttackRange)
+	if (bAttackActive || Distance2D <= AttackRange)
 	{
+		// 连招一旦开始就停留在原地直到 GA 结束：追击会写入移动状态，
+		// 触发 AN_CancelWindow 的移动打断，把后续连段取消掉
 		StopChase();
 		FaceTarget(TargetActor);
 		UpdateAttack(Now);
@@ -132,8 +181,8 @@ void AExtraAIController::RefreshTarget(float Now)
 {
 	if (AActor* const CurrentTarget = Target.Get())
 	{
-		const AExtraCharacter* Character = Cast<AExtraCharacter>(CurrentTarget);
-		if (IsValid(CurrentTarget) && Character && !Character->IsDead())
+		const AExtraCharacter* AICharacter = Cast<AExtraCharacter>(CurrentTarget);
+		if (IsValid(CurrentTarget) && AICharacter && !AICharacter->IsDead())
 		{
 			return;
 		}
@@ -183,14 +232,23 @@ AActor* AExtraAIController::FindTarget() const
 void AExtraAIController::UpdateChase(AActor* TargetActor, float Now)
 {
 	const bool bAlreadyChasingTarget = MoveGoal.Get() == TargetActor && GetMoveStatus() == EPathFollowingStatus::Moving;
-	if (bAlreadyChasingTarget || Now - LastPathRequestTime < RepathInterval)
+	if (!bAlreadyChasingTarget && Now - LastPathRequestTime >= RepathInterval)
 	{
-		return;
+		LastPathRequestTime = Now;
+		MoveGoal = TargetActor;
+		MoveToActor(TargetActor, AttackRange * 0.8f);
 	}
 
-	LastPathRequestTime = Now;
-	MoveGoal = TargetActor;
-	MoveToActor(TargetActor, AttackRange * 0.8f);
+	// 寻路移动不经过玩家输入通道，需手动写入“移动中”状态，ABP 才会进入移动状态机
+	SetMoveInputActive(GetMoveStatus() == EPathFollowingStatus::Moving);
+}
+
+void AExtraAIController::SetMoveInputActive(bool bActive)
+{
+	if (AExtraPlayerCharacter* PlayerChar = Cast<AExtraPlayerCharacter>(GetPawn()))
+	{
+		PlayerChar->SetAIControllerMoveInput(bActive);
+	}
 }
 
 void AExtraAIController::UpdateAttack(float Now)
@@ -238,6 +296,7 @@ void AExtraAIController::StopChase()
 		StopMovement();
 	}
 	MoveGoal.Reset();
+	SetMoveInputActive(false);
 }
 
 void AExtraAIController::SetPerceptionEnabled(bool bEnabled)
@@ -250,6 +309,7 @@ void AExtraAIController::SetPerceptionEnabled(bool bEnabled)
 	bPerceptionEnabled = bEnabled;
 	Target.Reset();
 	StopChase();
+	SyncPerceptionToBlackboard();
 
 	if (!bEnabled)
 	{
@@ -259,5 +319,13 @@ void AExtraAIController::SetPerceptionEnabled(bool bEnabled)
 			CancelTags.AddTag(UUExtraAbilitySystemStatic::GetBasicAttackAbilityTag());
 			ASC->CancelAbilities(&CancelTags);
 		}
+	}
+}
+
+void AExtraAIController::SyncPerceptionToBlackboard()
+{
+	if (UBlackboardComponent* BlackboardComp = GetBlackboardComponent())
+	{
+		BlackboardComp->SetValueAsBool(PerceptionEnabledBlackboardKey, bPerceptionEnabled);
 	}
 }

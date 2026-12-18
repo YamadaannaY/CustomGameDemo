@@ -97,6 +97,9 @@ public:
 
 	FORCEINLINE bool HasMoveInput() const { return bHasMoveInput; }
 
+	// AI 没有输入组件，由 AIController 在权威端写入“移动中”状态；复制到模拟端驱动 ABP 的移动状态机
+	void SetAIControllerMoveInput(bool bHasInput);
+
 	// 是否处于跳跃滞空（动画层区分「起跳」与「掉落」用；各端均可读的复制值）
 	FORCEINLINE bool IsJumping() const { return bIsJumping; }
 

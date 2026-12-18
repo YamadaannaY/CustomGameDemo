@@ -6,6 +6,7 @@
 #include "ExtraAIController.generated.h"
 
 class AExtraCharacter;
+class UBehaviorTree;
 class UExtraAbilitySystemComponent;
 
 /**
@@ -55,7 +56,21 @@ protected:
 	UPROPERTY(EditDefaultsOnly, Category = "AI|Attack")
 	FGameplayTag AttackInputTag;
 
+	// 配置后由行为树接管决策；留空则继续使用本类的 C++ 逻辑
+	UPROPERTY(EditDefaultsOnly, Category = "AI|BehaviorTree")
+	TObjectPtr<UBehaviorTree> BehaviorTreeAsset;
+
+	// 兼容开关：默认关闭，由行为树驱动；需要回退旧 C++ 决策时再打开
+	UPROPERTY(EditDefaultsOnly, Category = "AI|BehaviorTree")
+	bool bUseLegacyControllerLogic = false;
+
+	// 黑板中同步感知开关的 Bool Key 名称
+	UPROPERTY(EditDefaultsOnly, Category = "AI|BehaviorTree")
+	FName PerceptionEnabledBlackboardKey = TEXT("bPerceptionEnabled");
+
 private:
+	void SyncPerceptionToBlackboard();
+
 	void RefreshTarget(float Now);
 	AActor* FindTarget() const;
 	void UpdateChase(AActor* TargetActor, float Now);
@@ -63,9 +78,13 @@ private:
 	void FaceTarget(const AActor* TargetActor);
 	void PressAttackInput();
 	void StopChase();
+	void SetMoveInputActive(bool bActive);
 
 	// 受击 / 倒地 GA 是否正在激活
 	bool IsReactionActive() const;
+
+	// 普攻连招 GA 是否正在激活
+	bool IsBasicAttackActive() const;
 
 	// 当前操控角色是否已死亡
 	bool IsControlledCharacterDead() const;
