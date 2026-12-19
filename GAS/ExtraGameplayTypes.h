@@ -131,6 +131,10 @@ struct FDamageSegment
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Damage", meta = (EditCondition = "bKnockDown"))
 	bool bOverrideZ = true;
+
+	// 本段实际结算一次时获取的能量（需在攻击段配置中勾选 bUsePerSegmentEnergy 才生效）
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Damage", meta = (ClampMin = "0.0"))
+	float EnergyGain = 0.f;
 };
 
 // 单个伤害窗口的配置：WindowId 与 AN/ANS 上填的一致
@@ -171,4 +175,9 @@ struct FAttackSegmentConfig
 	// 是否发受击表现：多段时只在第一段和击飞段发一次
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Damage")
 	bool bSendHitReact = true;
+
+	// 段级能量开关：开启后改用各 FDamageSegment.EnergyGain 在每个伤害段实际结算时发放（同一段不随命中目标数倍增）；
+	// 关闭时维持旧行为：按上面的 EnergyGain 在命中事件中只发放一次
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Damage")
+	bool bUsePerSegmentEnergy = false;
 };

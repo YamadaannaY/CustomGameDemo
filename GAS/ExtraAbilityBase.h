@@ -7,6 +7,8 @@
 #include "ExtraGameplayTypes.h"
 #include "ExtraAbilityBase.generated.h"
 
+class UAnimInstance;
+
 /**
  * GA基类。
  *   1) Uninterruptible 霸体窗口
@@ -19,6 +21,9 @@ class EXTRACTGAMECHARACTER_API UExtraAbilityBase : public UGameplayAbility
 
 public:
 	UExtraAbilityBase();
+
+	// 获取 Owner 骨骼网格的动画实例
+	UAnimInstance* GetOwnerAnimInstance() const;
 
 	virtual void PreActivate(const FGameplayAbilitySpecHandle Handle, const FGameplayAbilityActorInfo* ActorInfo,
 		const FGameplayAbilityActivationInfo ActivationInfo, FOnGameplayAbilityEnded::FDelegate* OnGameplayAbilityEndedDelegate,
@@ -34,11 +39,15 @@ public:
 	void PushSelf(const FVector& PushVel, bool bOverrideXY = true, bool bOverrideZ = true);
 
 protected:
+	// 是否启用自身推力监听：开启后 PreActivate 会挂 Push_Self 事件等待任务（Montage 放 AN_ApplyPush）
+	UPROPERTY(EditDefaultsOnly, Category = "Push")
+	bool bEnablePushSelf = true;
+
 	// ── 后摇可打断窗口（CancelWindow）─────────────────────────────
 	// 开启后：Montage 后摇段放 AN_CancelWindow，进窗即「视为该 GA 已取消」——
 	//   1) 撤销自身 BlockAbilitiesWithTag 封锁（此前被它挡住的 GA 重新可激活，如自身同类）;
 	//   2) 登记为窗口持有者，任何 GA 在 CommitAbility 时发现持有者即取消它;
-	//   3) 移动输入仍走 GetMovementCancelTag() 事件即时打断;
+	//   3) 移动输入打断由主动基类监听（bEnableMovementCancel + ability.cancel 事件）;
 	//   4) 出窗恢复封锁。
 	UPROPERTY(EditDefaultsOnly, Category = "Movement | CancelWindow")
 	bool bEnableCancelWindow = false;
@@ -107,6 +116,21 @@ protected:
 
 	// 从 TargetData 中取出 FPushTargetData，成功则返回true
 	static bool ExtractPushData(const FGameplayAbilityTargetDataHandle& Handle, FPushTargetData& OutData);
+
+	// 在 TargetData 中查找第一个指定类型的负载；找不到返回 nullptr
+	template <typename T>
+	static const T* FindTargetData(const FGameplayAbilityTargetDataHandle& Handle)
+	{
+		for (int32 i = 0; i < Handle.Num(); ++i)
+		{
+			const FGameplayAbilityTargetData* Data = Handle.Get(i);
+			if (Data && Data->GetScriptStruct() == T::StaticStruct())
+			{
+				return static_cast<const T*>(Data);
+			}
+		}
+		return nullptr;
+	}
 
 	// 推单个目标：给目标发 LaunchedAbilityActivation 事件，方向以 ImpactNormal 承载
 	static void PushTarget(AActor* Target, const FVector& PushVel);

@@ -2,6 +2,7 @@
 #include "AbilitySystemComponent.h"
 #include "AbilitySystemBlueprintLibrary.h"
 #include "Abilities/Tasks/AbilityTask_WaitGameplayEvent.h"
+#include "Components/SkeletalMeshComponent.h"
 #include "GameFramework/Character.h"
 #include "ExtractGameCharacter/UExtraAbilitySystemStatic.h"
 #include "ExtractGameCharacter/GAS/ExtraAbilitySystemComponent.h"
@@ -9,6 +10,8 @@
 
 UExtraAbilityBase::UExtraAbilityBase()
 {
+	InstancingPolicy = EGameplayAbilityInstancingPolicy::InstancedPerActor;
+
 	// 霸体期间（含自己）一律不能被激活：表现段不该被受击等反应打断。
 	// 需要例外时派生类自行从 ActivationBlockedTags 中移除该 tag
 	ActivationBlockedTags.AddTag(UUExtraAbilitySystemStatic::GetUninterruptibleTag());
@@ -18,6 +21,15 @@ UExtraAbilityBase::UExtraAbilityBase()
 	ActivationBlockedTags.AddTag(UUExtraAbilitySystemStatic::GetDeadStateTag());
 
 	UninterruptibleTag = UUExtraAbilitySystemStatic::GetUninterruptibleTag();
+}
+
+UAnimInstance* UExtraAbilityBase::GetOwnerAnimInstance() const
+{
+	if (const USkeletalMeshComponent* OwnerSkeletalMeshComp = GetOwningComponentFromActorInfo())
+	{
+		return OwnerSkeletalMeshComp->GetAnimInstance();
+	}
+	return nullptr;
 }
 
 void UExtraAbilityBase::PreActivate(const FGameplayAbilitySpecHandle Handle,
@@ -33,7 +45,10 @@ void UExtraAbilityBase::PreActivate(const FGameplayAbilitySpecHandle Handle,
 	}
 
 	// 推力：任何 GA 激活期间统一监听 Push_Self 事件，由 Montage 里的 AN_ApplyPush 在动画帧发送
-	SetupPushSelfListener();
+	if (bEnablePushSelf)
+	{
+		SetupPushSelfListener();
+	}
 
 	// 霸体窗口：激活即挂载 State.Uninterruptible，后摇段由 AN_EndUninterruptible 发送事件放开
 	if (bEnableUninterruptible)
@@ -216,14 +231,10 @@ void UExtraAbilityBase::OnPushSelfNotifyReceived(FGameplayEventData Payload)
 
 bool UExtraAbilityBase::ExtractPushData(const FGameplayAbilityTargetDataHandle& Handle, FPushTargetData& OutData)
 {
-	for (int32 i = 0; i < Handle.Num(); ++i)
+	if (const FPushTargetData* Data = FindTargetData<FPushTargetData>(Handle))
 	{
-		const FGameplayAbilityTargetData* Data = Handle.Get(i);
-		if (Data && Data->GetScriptStruct() == FPushTargetData::StaticStruct())
-		{
-			OutData = *static_cast<const FPushTargetData*>(Data);
-			return true;
-		}
+		OutData = *Data;
+		return true;
 	}
 	return false;
 }

@@ -106,11 +106,8 @@ private:
 	UPROPERTY()
 	TObjectPtr<UAbilityTask_PlayMontageAndWait> PlayStartTask;
 
-	// 落地委托与轮询共用的入口，带阶段与 IsFalling 双重校验	
+	// 落地委托与轮询共用的入口，带阶段与 IsFalling 双重校验
 	void TryTriggerLand();
-	
-	// 被动基类没有 GetOwnerAnimInstance（那个在主动基类上），这里自己取
-	UAnimInstance* GetAvatarAnimInstance() const;
 
 	// 当前相位：用于区分「主动换段」与「外部打断」——主动换段时回调会因相位已变而直接返回
 	enum class EKnockDownPhase : uint8

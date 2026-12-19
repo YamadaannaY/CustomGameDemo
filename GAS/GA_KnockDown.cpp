@@ -117,15 +117,6 @@ void UGA_KnockDown::ApplyPushToAvatar(const FVector& Velocity, bool bOverrideXY,
 	}
 }
 
-UAnimInstance* UGA_KnockDown::GetAvatarAnimInstance() const
-{
-	if (const USkeletalMeshComponent* MeshComp = GetOwningComponentFromActorInfo())
-	{
-		return MeshComp->GetAnimInstance();
-	}
-	return nullptr;
-}
-
 void UGA_KnockDown::PlayStartMontage()
 {
 	CurrentPhase = EKnockDownPhase::Start;
@@ -225,7 +216,7 @@ void UGA_KnockDown::OnStartMontageInterrupted()
 
 void UGA_KnockDown::PlayLoopMontage()
 {
-	UAnimInstance* AnimInst = GetAvatarAnimInstance();
+	UAnimInstance* AnimInst = GetOwnerAnimInstance();
 	if (!AnimInst)
 	{
 		K2_EndAbility();
@@ -315,7 +306,7 @@ void UGA_KnockDown::PlayEndMontage()
 
 	StopLoopMontage();
 
-	UAnimInstance* AnimInst = GetAvatarAnimInstance();
+	UAnimInstance* AnimInst = GetOwnerAnimInstance();
 	if (!AnimInst)
 	{
 		K2_EndAbility();
