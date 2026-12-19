@@ -12,13 +12,7 @@ AExtraArrow::AExtraArrow()
 	USphereComponent* Sphere = CreateDefaultSubobject<USphereComponent>(TEXT("ArrowCollision"));
 	Sphere->InitSphereRadius(10.f);
 
-	UProjectileMovementComponent* Movement = CreateDefaultSubobject<UProjectileMovementComponent>(TEXT("ProjectileMovement"));
-	Movement->UpdatedComponent = Sphere;
-	Movement->bRotationFollowsVelocity = true;
-	Movement->bShouldBounce = false;
-	Movement->ProjectileGravityScale = 0.f;
-	Movement->InitialSpeed = 0.f;
-	Movement->MaxSpeed = 0.f;                 // InitProjectile 配置
+	UProjectileMovementComponent* Movement = CreateProjectileMovement(Sphere, /*bRotationFollowsVelocity=*/true);
 
 	// 箭矢命中即停、随即销毁
 	HitMode = EProjectileHitMode::BlockStop;
@@ -41,14 +35,6 @@ void AExtraArrow::SetArrowMesh(UStaticMesh* InMesh)
 
 	ArrowMesh = InMesh;
 	ApplyArrowMesh();
-}
-
-void AExtraArrow::BeginPlay()
-{
-	Super::BeginPlay();
-
-	/*// 客户端：网格随初始复制一起到达（初始 bunch 不保证触发 OnRep），这里兜一次
-	ApplyArrowMesh();*/
 }
 
 void AExtraArrow::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const

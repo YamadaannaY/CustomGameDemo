@@ -28,6 +28,18 @@ void AExtraProjectile::BeginPlay()
 	SetReplicateMovement(true);
 }
 
+UProjectileMovementComponent* AExtraProjectile::CreateProjectileMovement(UPrimitiveComponent* UpdatedComponent, bool bRotationFollowsVelocity)
+{
+	UProjectileMovementComponent* Movement = CreateDefaultSubobject<UProjectileMovementComponent>(TEXT("ProjectileMovement"));
+	Movement->UpdatedComponent = UpdatedComponent;
+	Movement->bRotationFollowsVelocity = bRotationFollowsVelocity;
+	Movement->bShouldBounce = false;
+	Movement->ProjectileGravityScale = 0.f;
+	Movement->InitialSpeed = 0.f;
+	Movement->MaxSpeed = 0.f; // InitProjectile 配置
+	return Movement;
+}
+
 void AExtraProjectile::SetupProjectileCollision(UPrimitiveComponent* InCollision, UProjectileMovementComponent* InMovement)
 {
 	if (!InCollision || !InMovement)
@@ -134,11 +146,8 @@ void AExtraProjectile::ProcessHit(AActor* HitActor)
 		return;
 	}
 	HitActors.Add(HitActor);
-	
-	const bool bHasAuthorityNow = HasAuthority();
-	const bool bIsEnemy = IsDamageableEnemy(HitActor);
-	
-	if (bHasAuthorityNow && bIsEnemy)
+
+	if (HasAuthority() && IsDamageableEnemy(HitActor))
 	{
 		// 伤害 GE 结算后，受击/倒地由受击侧属性集按 GE 参数自行触发
 		ApplyProjectileDamage(HitActor);
@@ -179,6 +188,21 @@ bool AExtraProjectile::IsDamageableEnemy(AActor* Victim) const
 	return VictimASC->GetNumericAttribute(UExtraGameAttributeSet::GetHealthAttribute()) > 0.f;
 }
 
+UAbilitySystemComponent* AExtraProjectile::GetSourceAbilitySystemComponent() const
+{
+	AActor* Source = SourceActor.Get();
+	if (!Source)
+	{
+		return nullptr;
+	}
+
+	if (const IAbilitySystemInterface* ASI = Cast<IAbilitySystemInterface>(Source))
+	{
+		return ASI->GetAbilitySystemComponent();
+	}
+	return nullptr;
+}
+
 void AExtraProjectile::ApplyProjectileDamage(AActor* Victim) const
 {
 	AActor* Source = SourceActor.Get();
@@ -187,11 +211,7 @@ void AExtraProjectile::ApplyProjectileDamage(AActor* Victim) const
 		return;
 	}
 
-	UAbilitySystemComponent* SourceASC = nullptr;
-	if (const IAbilitySystemInterface* ASI = Cast<IAbilitySystemInterface>(Source))
-	{
-		SourceASC = ASI->GetAbilitySystemComponent();
-	}
+	UAbilitySystemComponent* SourceASC = GetSourceAbilitySystemComponent();
 	UAbilitySystemComponent* TargetASC = nullptr;
 	if (const IAbilitySystemInterface* ASI = Cast<IAbilitySystemInterface>(Victim))
 	{
@@ -274,19 +294,12 @@ void AExtraProjectile::ApplyProjectileDamage(AActor* Victim) const
 
 void AExtraProjectile::ApplySourceEnergy(float Amount) const
 {
-	AActor* Source = SourceActor.Get();
-	if (!Source || Amount <= 0.f)
+	if (Amount <= 0.f)
 	{
 		return;
 	}
 
-	const IAbilitySystemInterface* ASI = Cast<IAbilitySystemInterface>(Source);
-	if (!ASI)
-	{
-		return;
-	}
-
-	UAbilitySystemComponent* SourceASC = ASI->GetAbilitySystemComponent();
+	UAbilitySystemComponent* SourceASC = GetSourceAbilitySystemComponent();
 	if (!SourceASC)
 	{
 		return;

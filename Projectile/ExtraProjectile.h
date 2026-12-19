@@ -7,6 +7,7 @@
 #include "ExtraProjectile.generated.h"
 
 class UGameplayEffect;
+class UAbilitySystemComponent;
 class UPrimitiveComponent;
 class UProjectileMovementComponent;
 
@@ -51,6 +52,9 @@ protected:
 	//由各个子类决定碰撞形状和Move配置，并按 HitMode 配好碰撞通道与命中回调
 	void SetupProjectileCollision(UPrimitiveComponent* InCollision, UProjectileMovementComponent* InMovement);
 
+	// 创建并配置通用的 ProjectileMovement 子对象（子类在构造函数中调用）
+	UProjectileMovementComponent* CreateProjectileMovement(UPrimitiveComponent* UpdatedComponent, bool bRotationFollowsVelocity);
+
 	// 命中一个 Actor：可伤害的敌方且权威端则结算 GE；同一目标只结算一次
 	void ProcessHit(AActor* HitActor);
 
@@ -89,6 +93,9 @@ protected:
 	TSubclassOf<UGameplayEffect> DamageEffectClass;
 
 private:
+	// 获取伤害来源的 ASC；源无效/无 ASC 返回 nullptr
+	UAbilitySystemComponent* GetSourceAbilitySystemComponent() const;
+
 	// 伤害源，弱引用：源死亡/销毁后已射出的投射物仍安全飞行
 	TWeakObjectPtr<AActor> SourceActor;
 

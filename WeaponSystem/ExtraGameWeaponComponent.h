@@ -14,6 +14,7 @@ class UAbilitySystemComponent;
 class UExtraGameplayAbility;
 class UGameplayEffect;
 class UStaticMeshComponent;
+class USkeletalMeshComponent;
 class UMaterialInstanceDynamic;
 class AActor;
 struct FExtraGameWeaponGroup;
@@ -270,7 +271,7 @@ private:
 	void ApplyWeaponGroupEffects(const FExtraGameWeaponGroup& Group);
 
 	// 更新 ASC 上的 Loose GameplayTags
-	void UpdateCharacterTags(const FExtraGameWeaponGroup* OldGroup, const FExtraGameWeaponGroup* NewGroup);
+	void UpdateCharacterTags(const FExtraGameWeaponGroup* NewGroup);
 
 	// 非权威端补齐武器组 tag：AdditionalTags 是 loose tag、不参与复制，
 	// 但它承载「形态」语义，客户端本地预测与输入分派都要读到
@@ -288,6 +289,9 @@ private:
 	// 把指定武器 Mesh 重挂到 SocketName（空 / None / 默认挂点 → 复位默认）。
 	// 校验 Mesh 存在与骨骼 Socket 有效；失败返回 false 不改动。
 	bool SetWeaponAttachSocket(FGameplayTag WeaponTag, FName SocketName);
+
+	// 把武器 Mesh 挂到骨骼 Socket 并套用条目相对变换
+	void AttachWeaponMeshToSocket(UStaticMeshComponent* MeshComp, USkeletalMeshComponent* SkeletalMesh, FName SocketName, const FTransform& RelativeTransform);
 
 	// 把武器 Mesh 还原到该条目默认挂点（不做当前组校验：切组后的还原也要生效）
 	void ResetWeaponAttachSocket(FGameplayTag WeaponTag);

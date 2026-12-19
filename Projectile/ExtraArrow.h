@@ -19,8 +19,6 @@ class EXTRACTGAMECHARACTER_API AExtraArrow : public AExtraProjectile
 public:
 	AExtraArrow();
 
-	virtual void BeginPlay() override;
-
 	virtual void GetLifetimeReplicatedProps(TArray<class FLifetimeProperty>& OutLifetimeProps) const override;
 
 	// 公开API供 GA 侧指定Mesh

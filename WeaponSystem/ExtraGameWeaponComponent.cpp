@@ -60,7 +60,11 @@ void UExtraGameWeaponComponent::BeginPlay()
 
 void UExtraGameWeaponComponent::WeaponGroupChangeDebug(FGameplayTag OldGroupTag, FGameplayTag NewGroupTag)
 {
-	GEngine->AddOnScreenDebugMessage(-1, 5.0f, FColor::Green, 
+	if (!GEngine)
+	{
+		return;
+	}
+	GEngine->AddOnScreenDebugMessage(-1, 5.0f, FColor::Green,
 		FString::Printf(TEXT("OldGroup Tag : %s , NewGroup Tag : %s"),*OldGroupTag.ToString(),*NewGroupTag.ToString()));
 }
 
@@ -150,6 +154,13 @@ const FExtraGameWeaponEntry* UExtraGameWeaponComponent::ResolveWeaponEntry(FGame
 	return nullptr;
 }
 
+void UExtraGameWeaponComponent::AttachWeaponMeshToSocket(UStaticMeshComponent* MeshComp, USkeletalMeshComponent* SkeletalMesh, FName SocketName, const FTransform& RelativeTransform)
+{
+	MeshComp->DetachFromComponent(FDetachmentTransformRules::KeepWorldTransform);
+	MeshComp->AttachToComponent(SkeletalMesh, FAttachmentTransformRules::KeepRelativeTransform, SocketName);
+	MeshComp->SetRelativeTransform(RelativeTransform);
+}
+
 bool UExtraGameWeaponComponent::SetWeaponAttachSocket(FGameplayTag WeaponTag, FName SocketName)
 {
 	// 武器组隔绝：非当前组的武器不允许重挂 / 显示
@@ -202,10 +213,7 @@ bool UExtraGameWeaponComponent::SetWeaponAttachSocket(FGameplayTag WeaponTag, FN
 		return true;
 	}
 
-	MeshComp->DetachFromComponent(FDetachmentTransformRules::KeepWorldTransform);
-	MeshComp->AttachToComponent(SkeletalMesh, FAttachmentTransformRules::KeepRelativeTransform, TargetSocket);
-	MeshComp->SetRelativeTransform(Entry->RelativeTransform);
-
+	AttachWeaponMeshToSocket(MeshComp, SkeletalMesh, TargetSocket, Entry->RelativeTransform);
 	return true;
 }
 
@@ -226,9 +234,7 @@ void UExtraGameWeaponComponent::ResetWeaponAttachSocket(FGameplayTag WeaponTag)
 		return;
 	}
 
-	MeshComp->DetachFromComponent(FDetachmentTransformRules::KeepWorldTransform);
-	MeshComp->AttachToComponent(SkeletalMesh, FAttachmentTransformRules::KeepRelativeTransform, Entry->AttachSocketName);
-	MeshComp->SetRelativeTransform(Entry->RelativeTransform);
+	AttachWeaponMeshToSocket(MeshComp, SkeletalMesh, Entry->AttachSocketName, Entry->RelativeTransform);
 }
 
 void UExtraGameWeaponComponent::ResetAllWeaponAttachSockets()
@@ -265,7 +271,6 @@ bool UExtraGameWeaponComponent::EquipWeaponGroup(FGameplayTag GroupTag)
 	}
 
 	const FGameplayTag OldTag = CurrentGroupTag;
-	const FExtraGameWeaponGroup* OldGroup = WeaponDataAsset->FindGroup(OldTag);
 
 	// 1. 先卸载旧武器组
 	UnequipWeaponGroup();
@@ -283,7 +288,7 @@ bool UExtraGameWeaponComponent::EquipWeaponGroup(FGameplayTag GroupTag)
 	GrantWeaponGroupAbilities(*Group);
 
 	// 6. 更新 ASC Tags
-	UpdateCharacterTags(OldGroup, Group);
+	UpdateCharacterTags(Group);
 
 	// 7. 广播事件
 	OnWeaponGroupChanged.Broadcast(OldTag, GroupTag);
@@ -381,10 +386,6 @@ bool UExtraGameWeaponComponent::SwitchWeaponGroup(FGameplayTag NewGroupTag)
 		return true;
 	}
 
-	// 先全部隐藏
-	HideAllWeaponMeshes();
-
-	// 切换
 	return EquipWeaponGroup(NewGroupTag);
 }
 
@@ -398,11 +399,8 @@ void UExtraGameWeaponComponent::ShowWeapon()
 
 void UExtraGameWeaponComponent::ShowAllWeapons()
 {
-	bWeaponVisible = true;
 	HiddenWeaponEntries.Empty();
-	ResetAllWeaponAttachSockets();
-	ApplyMasterWeaponVisibility();
-	++WeaponVisibilitySerial;
+	ShowWeapon();
 }
 
 void UExtraGameWeaponComponent::HideAllWeapon()
@@ -871,7 +869,7 @@ void UExtraGameWeaponComponent::ApplyWeaponGroupEffects(const FExtraGameWeaponGr
 	}
 }
 
-void UExtraGameWeaponComponent::UpdateCharacterTags(const FExtraGameWeaponGroup* OldGroup, const FExtraGameWeaponGroup* NewGroup)
+void UExtraGameWeaponComponent::UpdateCharacterTags(const FExtraGameWeaponGroup* NewGroup)
 {
 	if (!OwnerASC)
 	{
@@ -887,13 +885,7 @@ void UExtraGameWeaponComponent::UpdateCharacterTags(const FExtraGameWeaponGroup*
 		return;
 	}
 
-	// 移除旧武器组的 Tags
-	if (OldGroup && OldGroup->AdditionalTags.Num() > 0)
-	{
-		OwnerASC->RemoveLooseGameplayTags(OldGroup->AdditionalTags);
-	}
-
-	// 添加新武器组的 Tags
+	// 添加新武器组的 Tags（旧组 Tags 已由 UnequipWeaponGroup 移除）
 	if (NewGroup && NewGroup->AdditionalTags.Num() > 0)
 	{
 		OwnerASC->AddLooseGameplayTags(NewGroup->AdditionalTags);
@@ -1083,6 +1075,12 @@ void UExtraGameWeaponComponent::TraceSocketSegment(const FName SocketName, const
 		return;
 	}
 
+	UWorld* World = GetWorld();
+	if (!World)
+	{
+		return;
+	}
+
 	// 帧间位移过大时细分为多个子步，避免高速挥动直接穿过命中体
 	//获取走完这段距离需要的步进数，进而获取每个步进的具体向量值
 	const int32 Steps = FMath::Clamp(
@@ -1117,16 +1115,12 @@ void UExtraGameWeaponComponent::TraceSocketSegment(const FName SocketName, const
 		const FVector SegEnd = Prev + StepVec * static_cast<float>(i + 1);
 
 		TArray<FHitResult> Hits;
-		if (!GetWorld())
-		{
-			return;
-		}
-		GetWorld()->SweepMultiByChannel(Hits, SegStart, SegEnd, FQuat::Identity, Channel, Sphere, QueryParams);
+		World->SweepMultiByChannel(Hits, SegStart, SegEnd, FQuat::Identity, Channel, Sphere, QueryParams);
 
 		if (bDrawWeaponTraceDebug)
 		{
-			DrawDebugLine(GetWorld(), SegStart, SegEnd, FColor::Red, false, 0.2f);
-			DrawDebugSphere(GetWorld(), SegEnd, TraceRadius, 8, FColor::Green, false, 0.2f);
+			DrawDebugLine(World, SegStart, SegEnd, FColor::Red, false, 0.2f);
+			DrawDebugSphere(World, SegEnd, TraceRadius, 8, FColor::Green, false, 0.2f);
 		}
 
 		for (const FHitResult& Hit : Hits)
