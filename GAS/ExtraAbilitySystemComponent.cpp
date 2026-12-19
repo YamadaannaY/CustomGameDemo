@@ -178,15 +178,16 @@ void UExtraAbilitySystemComponent::EndPlay(const EEndPlayReason::Type EndPlayRea
 {
 	if (Skill02ChargeTagEventHandle.IsValid())
 	{
-		RegisterGameplayTagEvent
-		(UUExtraAbilitySystemStatic::GetSkill02CooldownTag(), EGameplayTagEventType::AnyCountChange)
+		RegisterGameplayTagEvent(
+			UUExtraAbilitySystemStatic::GetSkill02CooldownTag(), EGameplayTagEventType::AnyCountChange)
 			.Remove(Skill02ChargeTagEventHandle);
 		Skill02ChargeTagEventHandle.Reset();
 	}
 
-	if (GetWorld())
+	if (UWorld* World = GetWorld())
 	{
-		GetWorld()->GetTimerManager().ClearTimer(Skill02ChargeRefreshTimer);
+		World->GetTimerManager().ClearTimer(Skill02ChargeRefreshTimer);
+		World->GetTimerManager().ClearTimer(JuheReadyWindowTimer);
 	}
 
 	Super::EndPlay(EndPlayReason);
@@ -374,20 +375,9 @@ void UExtraAbilitySystemComponent::InitializeAttributeFromDataTable(UExtraGameAt
 	for (const FName& RowName : AttributeDataTable->GetRowNames())
 	{
 		const FExtraCharacterAttributeRow* Row = AttributeDataTable->FindRow<FExtraCharacterAttributeRow>(RowName, TEXT("AttributeInit"));
-		if (!Row || !Row->CharacterClass)
+		if (Row && Row->CharacterClass && Row->CharacterClass == OwnerClass)
 		{
-			continue;
-		}
-		
-		const UClass* Cur = OwnerClass;
-		if(Cur && Cur != Row->CharacterClass)
-		{
-			continue;
-		}
-		
-		if(Cur == Row->CharacterClass)
-		{
-			BestRow = Row;	
+			BestRow = Row;
 		}
 	}
 

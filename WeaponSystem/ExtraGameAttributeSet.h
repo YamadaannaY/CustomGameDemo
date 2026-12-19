@@ -78,7 +78,7 @@ public:
 	ATTRIBUTE_ACCESSORS(UExtraGameAttributeSet, Shield);
 
 	// 能量值：轻击连段进入最后一段 +100 累积，普攻命中亦可累积（子类 GA 配置）；
-	// 封顶 EnergyMaxValue，满值解锁重击，重击触发后清零。纯本地战斗资源，驱动 UI/材质。
+	// 封顶 EnergyMaxValue，满值解锁重击，重击触发后清零。服务端权威写入并复制到各端，驱动 UI/材质/阶段判定。
 	UPROPERTY(BlueprintReadOnly, Category = "Attributes|Combat",ReplicatedUsing = OnRep_EnergyValue)
 	FGameplayAttributeData EnergyValue;
 	ATTRIBUTE_ACCESSORS(UExtraGameAttributeSet, EnergyValue);
@@ -107,9 +107,6 @@ protected:
 	
 	UFUNCTION()
 	virtual void OnRep_EnergyValue(const FGameplayAttributeData& OldEnergyValue);
-	
-	
-	bool bProcessingShieldAbsorption=false;
 
 	UPROPERTY(EditDefaultsOnly,Category="Attributes|Regen")
 	TSubclassOf<UGameplayEffect> HealthReFillEffect;
@@ -121,7 +118,7 @@ struct FExtraCharacterAttributeRow : public FTableRowBase
 {
 	GENERATED_BODY()
 
-	// 使用此行的 Actor 类（当前角色是其子类/实例时匹配）
+	// 使用此行的 Actor 类（与 OwnerClass 精确匹配）
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Attribute")
 	TSubclassOf<AActor> CharacterClass;
 

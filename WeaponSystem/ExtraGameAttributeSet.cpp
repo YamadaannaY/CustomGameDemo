@@ -39,19 +39,6 @@ void UExtraGameAttributeSet::GetLifetimeReplicatedProps(TArray<FLifetimeProperty
 void UExtraGameAttributeSet::PreAttributeChange(const FGameplayAttribute& Attribute, float& NewValue)
 {
 	Super::PreAttributeChange(Attribute, NewValue);
-	
-	if (bProcessingShieldAbsorption)
-	{
-		if (Attribute == GetHealthAttribute())
-		{
-			NewValue = FMath::Clamp(NewValue, 0.f, GetMaxHealth());
-		}
-		if (Attribute == GetShieldAttribute())
-		{
-			NewValue = FMath::Max(NewValue, 0.f);
-		}
-		return;
-	}
 
 	if (Attribute == GetHealthAttribute())
 	{
@@ -76,8 +63,7 @@ void UExtraGameAttributeSet::PreAttributeChange(const FGameplayAttribute& Attrib
 
 		NewValue = FMath::Clamp(NewValue, 0.f, GetMaxHealth());
 	}
-
-	if (Attribute == GetEnergyValueAttribute())
+	else if (Attribute == GetEnergyValueAttribute())
 	{
 		NewValue = FMath::Clamp(NewValue, 0.f, GetEnergyMaxValue());
 	}
@@ -106,11 +92,8 @@ void UExtraGameAttributeSet::PostGameplayEffectExecute(const FGameplayEffectModC
 
 		// PreAttributeChange 已按护盾吸收与上限 clamp，这里 GetHealth() 即本次结算后的值
 		const bool bLethal = GetHealth() <= 0.f;
-		const bool bAIWillRefill = [ASC]()
-		{
-			const AExtraAICharacter* AIChar = ASC ? Cast<AExtraAICharacter>(ASC->GetOwnerActor()) : nullptr;
-			return AIChar && AIChar->bRefillHealthOnZero;
-		}();
+		const AExtraAICharacter* AIChar = ASC ? Cast<AExtraAICharacter>(ASC->GetOwnerActor()) : nullptr;
+		const bool bAIWillRefill = AIChar && AIChar->bRefillHealthOnZero;
 
 		// 致死且不会回满：不播受击/倒地，交给死亡 GA。
 		// 已死亡目标再次受击（Health 已是 0）同样被 bLethal 拦住，不会反复触发倒地动画
