@@ -19,15 +19,15 @@ class EXTRACTGAMECHARACTER_API AExtraAICharacter : public AExtraCharacter
 public:
 	AExtraAICharacter(const FObjectInitializer& ObjectInitializer);
 
-	// 无 Controller，主动初始化 GAS；跳过武器组件装备（木桩不配 WeaponDataAsset）
-	virtual void ServerSideInit() override;
-
 	// 血量归零时是否立即回满。训练/调试用「不死」开关。
 	UPROPERTY(EditAnywhere,Category = "AI|Combat")
 	bool bRefillHealthOnZero = false;
 
 protected:
 	virtual void BeginPlay() override;
+
+	// 木桩不配 WeaponDataAsset，GAS 初始化后跳过默认武器装备
+	virtual bool ShouldInitDefaultWeaponOnASCInit() const override { return false; }
 
 	// 武器扫描通道：胶囊需 Block 该通道才会被 SweepMultiByChannel 命中
 	// （与武器组件 WeaponTraceChannel 默认值一致，可在 BP 中联动配置）

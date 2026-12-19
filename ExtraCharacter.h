@@ -10,6 +10,7 @@ class UExtraAbilitySystemComponent;
 class UExtraGameWeaponComponent;
 class UExtraGameAttributeSet;
 class UOverHeadStatsGauge;
+class UAnimInstance;
 
 UCLASS()
 class EXTRACTGAMECHARACTER_API AExtraCharacter : public ACharacter, public IAbilitySystemInterface, public IGenericTeamAgentInterface
@@ -20,7 +21,10 @@ public:
 	AExtraCharacter(const FObjectInitializer& ObjectInitializer);
 
 	virtual UAbilitySystemComponent* GetAbilitySystemComponent() const override;
-	
+
+	// 获取 Owner 骨骼网格的动画实例
+	UAnimInstance* GetOwnerAnimInstance() const;
+
 	virtual void PossessedBy(AController* NewController) override;
 	
 	virtual void GetLifetimeReplicatedProps(TArray<class FLifetimeProperty>& OutLifetimeProps) const override;
@@ -65,6 +69,9 @@ public:
 
 protected:
 	virtual void BeginPlay() override;
+
+	// 子类覆写：ASC 初始化后是否装备默认武器组（AI 无武器数据时跳过）
+	virtual bool ShouldInitDefaultWeaponOnASCInit() const { return true; }
 
 	// 各端本地表现：State.Dead loose tag、碰撞、本地输入、子类回调
 	void ApplyDeadState(bool bDead);

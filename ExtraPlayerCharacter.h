@@ -8,6 +8,8 @@
 #include "ExtraPlayerCharacter.generated.h"
 
 class UAnimMontage;
+class UExtraGameAnimInstance;
+class UExtraGameMovementComponent;
 
 // 松手时客户端判定出的动作意图。判定依赖客户端的输入时长与 TargetYaw，服务器算不出来，
 // 因此随 Server_SetMoveInputState 一并上传，由服务器执行与客户端相同的分支，各模拟端也使用服务端的权威值播对应动画。
@@ -105,8 +107,6 @@ public:
 
 	//获取当前输入相对于摄像机视角的方向
 	FORCEINLINE const FVector& GetInputDirection() const { return InputDirection; }
-
-	float LastMoveInputDuration = 0.f;
 
 	// 短按/长按分界（秒）：idle 松手结算时，短于它走急停/转身，长于它走停步。
 	// 停步管线中的新按下会立即取消停步、恢复输入，不受这个阈值限制
@@ -231,6 +231,24 @@ public:
 	// 停步/转身 Montage 是否正在播
 	bool IsStopMontagePlaying() const;
 private:
+	// 取本角色的项目动画实例
+	UExtraGameAnimInstance* GetGameAnimInstance() const;
+
+	// 取本角色的自定义移动组件
+	UExtraGameMovementComponent* GetGameMovementComponent() const;
+
+	// 是否为停步/急停/转身 Montage 资产（统一 9 个停步类资产的判定）
+	bool IsStopMontage(const UAnimMontage* Montage) const;
+
+	// 收集全部停步类 Montage 资产（单一来源，供判定/打断复用）
+	void GetStopMontages(TArray<const UAnimMontage*>& Out) const;
+
+	// 播放停步类 Montage 并绑定 OnMontageEnded 收尾
+	void PlayStopMontageWithEndDelegate(UAnimMontage* MontageToPlay);
+
+	// 写入复制动作并递增序号，通知模拟代理播放
+	void SetReplicatedAction(EMoveReleaseAction Action);
+
 	UPROPERTY(VisibleDefaultsOnly,Category="Project Custom|View")
 	USpringArmComponent* CamBoom;
 
@@ -481,9 +499,6 @@ private:
 	// 本次按下发生在停步管线中：按下时立即取消停步并恢复输入
 	bool bResumedFromStop = false;
 
-	float ForwardDirectionInput;
-	float RightDirectionInput;
-	
 	// 移动输入锁定标志（空中攻击期间为 true，忽略移动输入）
 	bool bMovementInputLocked = false;
 

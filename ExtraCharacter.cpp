@@ -1,6 +1,7 @@
 #include "ExtraCharacter.h"
 #include "ExtractGameCharacter.h"
 #include "ExtraGameMovementComponent.h"
+#include "Components/SkeletalMeshComponent.h"
 #include "Components/WidgetComponent.h"
 #include "Components/CapsuleComponent.h"
 #include "WeaponSystem/ExtraGameWeaponComponent.h"
@@ -71,6 +72,12 @@ void AExtraCharacter::OnConstruction(const FTransform& Transform)
 UAbilitySystemComponent* AExtraCharacter::GetAbilitySystemComponent() const
 {
 	return AbilitySystemComponent;
+}
+
+UAnimInstance* AExtraCharacter::GetOwnerAnimInstance() const
+{
+	const USkeletalMeshComponent* MeshComp = GetMesh();
+	return MeshComp ? MeshComp->GetAnimInstance() : nullptr;
 }
 
 void AExtraCharacter::PossessedBy(AController* NewController)
@@ -213,6 +220,11 @@ void AExtraCharacter::UpdateHeadGaugeRotation() const
 
 void AExtraCharacter::SetStatusGaugeEnabled(bool bEnabled)
 {
+	if (!OverHeadWidgetComponent)
+	{
+		return;
+	}
+
 	if (bEnabled)
 	{
 		ConfigureOverHeadStatusWidget();
@@ -220,6 +232,9 @@ void AExtraCharacter::SetStatusGaugeEnabled(bool bEnabled)
 	}
 	else
 	{
+		// 隐藏时停止头顶血条的可见性/朝向轮询，复活启用时由 ConfigureOverHeadStatusWidget 重建
+		GetWorldTimerManager().ClearTimer(HeadStatGaugeVisibilityUpdateTimerHandle);
+		GetWorldTimerManager().ClearTimer(HeadStatGaugeRotTimerHandle);
 		OverHeadWidgetComponent->SetHiddenInGame(true);
 		OverHeadWidgetComponent->SetVisibility(false);
 	}
@@ -240,7 +255,7 @@ void AExtraCharacter::ServerSideInit()
 	}
 
 	// ASC 初始化完毕后，通知武器组件装备默认武器组
-	if (WeaponComponent)
+	if (WeaponComponent && ShouldInitDefaultWeaponOnASCInit())
 	{
 		WeaponComponent->OnASCInitialized();
 	}

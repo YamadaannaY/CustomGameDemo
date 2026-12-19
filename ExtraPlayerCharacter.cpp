@@ -1,5 +1,4 @@
 #include "ExtraPlayerCharacter.h"
-#include "AbilitySystemBlueprintLibrary.h"
 #include "AI/ExtraAIController.h"
 #include "Animation/AnimInstance.h"
 #include "Animation/AnimMontage.h"
@@ -10,7 +9,6 @@
 #include "ExtraGameAnimInstance.h"
 #include "ExtraGameMovementComponent.h"
 #include "ExtractGameCharacter/GAS/ExtraAbilitySystemComponent.h"
-#include "ExtractGameCharacter/GAS/ExtraGameplayAbility.h"
 #include "ExtractGameCharacter/UExtraAbilitySystemStatic.h"
 #include "ExtractGameCharacter/Camera/UCombatCameraComponent.h"
 #include "ExtractGameCharacter/LockOn/ULockOnComponent.h"
@@ -49,6 +47,58 @@ AExtraPlayerCharacter::AExtraPlayerCharacter(const FObjectInitializer& ObjectIni
 	LockOnComponent = CreateDefaultSubobject<ULockOnComponent>(TEXT("LockOn"));
 }
 
+UExtraGameAnimInstance* AExtraPlayerCharacter::GetGameAnimInstance() const
+{
+	return Cast<UExtraGameAnimInstance>(GetOwnerAnimInstance());
+}
+
+UExtraGameMovementComponent* AExtraPlayerCharacter::GetGameMovementComponent() const
+{
+	return Cast<UExtraGameMovementComponent>(GetCharacterMovement());
+}
+
+void AExtraPlayerCharacter::GetStopMontages(TArray<const UAnimMontage*>& Out) const
+{
+	Out.Reset();
+	Out.Add(LeftQuickStopRunMontage);
+	Out.Add(RightQuickStopRunMontage);
+	Out.Add(SprintTurnMontage);
+	Out.Add(LeftRunStopMontage);
+	Out.Add(RightRunStopMontage);
+	Out.Add(LeftWalkStopMontage);
+	Out.Add(RightWalkStopMontage);
+	Out.Add(LeftSprintStopMontage);
+	Out.Add(RightSprintStopMontage);
+}
+
+bool AExtraPlayerCharacter::IsStopMontage(const UAnimMontage* Montage) const
+{
+	if (!Montage)
+	{
+		return false;
+	}
+
+	TArray<const UAnimMontage*> StopMontages;
+	GetStopMontages(StopMontages);
+	return StopMontages.Contains(Montage);
+}
+
+void AExtraPlayerCharacter::PlayStopMontageWithEndDelegate(UAnimMontage* MontageToPlay)
+{
+	if (UAnimInstance* AnimInst = GetOwnerAnimInstance())
+	{
+		AnimInst->Montage_Play(MontageToPlay, 1.f, EMontagePlayReturnType::MontageLength, 0.f, true);
+		AnimInst->OnMontageEnded.RemoveAll(this);
+		AnimInst->OnMontageEnded.AddDynamic(this, &AExtraPlayerCharacter::OnStopMontageEnded);
+	}
+}
+
+void AExtraPlayerCharacter::SetReplicatedAction(EMoveReleaseAction Action)
+{
+	RepPendingAction = Action;
+	++RepActionSerial;
+}
+
 AActor* AExtraPlayerCharacter::GetLockTarget() const
 {
 	return LockOnComponent ? LockOnComponent->GetLockTarget() : nullptr;
@@ -84,7 +134,7 @@ void AExtraPlayerCharacter::Server_SetMoveInputState_Implementation(bool bNewHas
 	bHasMoveInput = bNewHasMoveInput;
 	TargetYaw = InTargetYaw;
 	
-	UExtraGameAnimInstance* AI = GetMesh() ? Cast<UExtraGameAnimInstance>(GetMesh()->GetAnimInstance()) : nullptr;
+	UExtraGameAnimInstance* AI = GetGameAnimInstance();
 
 	if (!bNewHasMoveInput)
 	{
@@ -108,9 +158,9 @@ void AExtraPlayerCharacter::Server_SetMoveInputState_Implementation(bool bNewHas
 		return;
 	}
 
-	UExtraGameMovementComponent* MoveComp = Cast<UExtraGameMovementComponent>(GetCharacterMovement());
+	UExtraGameMovementComponent* MoveComp = GetGameMovementComponent();
 	//无移动
-	if (!MoveComp->IsFalling())
+	if (MoveComp && !MoveComp->IsFalling())
 	{
 		switch (ReleaseAction)
 		{
@@ -126,30 +176,20 @@ void AExtraPlayerCharacter::Server_SetMoveInputState_Implementation(bool bNewHas
 			if (MoveComp)
 			{
 				MoveComp->SetStopRequested(true);
-			}    
+			}
 
 			RepPendingAction = EMoveReleaseAction::None;
 			break;
 
-			// 轻触的急停/转身不需要等落脚点：立即播放
+			// 轻触的急停不需要等落脚点：立即播放（左右由动作值区分）
 		case EMoveReleaseAction::QuickStopLeft:
-			if (MoveComp)
-			{
-				MoveComp->SetStopRequested(false);
-			}
-			PlayQuickStopMontage(true);
-			RepPendingAction = ReleaseAction;
-			++RepActionSerial;
-			break;
-
 		case EMoveReleaseAction::QuickStopRight:
 			if (MoveComp)
 			{
 				MoveComp->SetStopRequested(false);
 			}
-			PlayQuickStopMontage(false);
-			RepPendingAction = ReleaseAction;
-			++RepActionSerial;
+			PlayQuickStopMontage(ReleaseAction == EMoveReleaseAction::QuickStopLeft);
+			SetReplicatedAction(ReleaseAction);
 			break;
 
 		// 冲刺急停：按客户端上传的左右脚直接播 Sprint 停步，不等落脚点
@@ -160,8 +200,7 @@ void AExtraPlayerCharacter::Server_SetMoveInputState_Implementation(bool bNewHas
 				MoveComp->SetStopRequested(false);
 			}
 			PlayStopMontageForMode(ReleaseAction == EMoveReleaseAction::StopSprintLeft, EStopMontageGait::Sprint);
-			RepPendingAction = ReleaseAction;
-			++RepActionSerial;
+			SetReplicatedAction(ReleaseAction);
 			break;
 
 		// 冲刺大角度转身改由 Server_NotifySprintTurn 直接处理，这里不再走松手动作通道
@@ -187,23 +226,24 @@ void AExtraPlayerCharacter::Server_NotifyStopMontagePlayed_Implementation(bool b
 	PlayStopMontageForMode(bLeft, Gait);
 
 	// 模拟代理据此立即播放，Tick中每帧等待这个Rep值。
+	EMoveReleaseAction PendingAction = EMoveReleaseAction::None;
 	switch (Gait)
 	{
 	case EStopMontageGait::Walk:
-		RepPendingAction = bLeft ? EMoveReleaseAction::StopWalkLeft : EMoveReleaseAction::StopWalkRight;
+		PendingAction = bLeft ? EMoveReleaseAction::StopWalkLeft : EMoveReleaseAction::StopWalkRight;
 		break;
 	case EStopMontageGait::Sprint:
-		RepPendingAction = bLeft ? EMoveReleaseAction::StopSprintLeft : EMoveReleaseAction::StopSprintRight;
+		PendingAction = bLeft ? EMoveReleaseAction::StopSprintLeft : EMoveReleaseAction::StopSprintRight;
 		break;
 	case EStopMontageGait::Run:
 	default:
-		RepPendingAction = bLeft ? EMoveReleaseAction::StopLeft : EMoveReleaseAction::StopRight;
+		PendingAction = bLeft ? EMoveReleaseAction::StopLeft : EMoveReleaseAction::StopRight;
 		break;
 	}
-	++RepActionSerial;
+	SetReplicatedAction(PendingAction);
 
 	// 停步 Montage 接管位移，CMC 不必再走停步减速度
-	if (UExtraGameMovementComponent* MoveComp = Cast<UExtraGameMovementComponent>(GetCharacterMovement()))
+	if (UExtraGameMovementComponent* MoveComp = GetGameMovementComponent())
 	{
 		MoveComp->SetStopRequested(false);
 	}
@@ -219,8 +259,7 @@ void AExtraPlayerCharacter::Server_NotifyJumpMontagePlayed_Implementation(bool b
 	PlayJumpMontage(bLeft);
 
 	// 模拟端按同一选段起播
-	RepPendingAction = bLeft ? EMoveReleaseAction::JumpLeft : EMoveReleaseAction::JumpRight;
-	++RepActionSerial;
+	SetReplicatedAction(bLeft ? EMoveReleaseAction::JumpLeft : EMoveReleaseAction::JumpRight);
 }
 
 void AExtraPlayerCharacter::OnRep_RepActionSerial()
@@ -251,7 +290,7 @@ void AExtraPlayerCharacter::BeginSprint()
 	}
 
 	SetSprinting(true);
-	if (UExtraGameAnimInstance* AI = Cast<UExtraGameAnimInstance>(GetMesh() ? GetMesh()->GetAnimInstance() : nullptr))
+	if (UExtraGameAnimInstance* AI = GetGameAnimInstance())
 	{
 		AI->bEvadeToSprint = true;
 	}
@@ -268,7 +307,7 @@ void AExtraPlayerCharacter::EndSprint()
 	SetSprinting(false);
 
 	// 闸门各端都要清：客户端本地立即放行 ABP，不必等 bIsSprinting 复制
-	if (UExtraGameAnimInstance* AI = Cast<UExtraGameAnimInstance>(GetMesh() ? GetMesh()->GetAnimInstance() : nullptr))
+	if (UExtraGameAnimInstance* AI = GetGameAnimInstance())
 	{
 		AI->bEvadeToSprint = false;
 	}
@@ -302,7 +341,7 @@ void AExtraPlayerCharacter::Multicast_JumpComboSection_Implementation(UAnimMonta
 		return;
 	}
 
-	UAnimInstance* AnimInstance = GetMesh()->GetAnimInstance();
+	UAnimInstance* AnimInstance = GetOwnerAnimInstance();
 	if (!AnimInstance)
 	{
 		return;
@@ -348,13 +387,12 @@ void AExtraPlayerCharacter::Server_NotifySprintTurn_Implementation(float InTarge
 	TargetYaw = InTargetYaw;
 	PlaySprintTurnMontage();
 
-	RepPendingAction = EMoveReleaseAction::Turn;
-	++RepActionSerial;
+	SetReplicatedAction(EMoveReleaseAction::Turn);
 }
 
 void AExtraPlayerCharacter::OnRep_IsSprinting() const
 {
-	if (UExtraGameAnimInstance* AI = GetMesh() ? Cast<UExtraGameAnimInstance>(GetMesh()->GetAnimInstance()) : nullptr)
+	if (UExtraGameAnimInstance* AI = GetGameAnimInstance())
 	{
 		AI->bEvadeToSprint = bIsSprinting;
 	}
@@ -380,7 +418,7 @@ void AExtraPlayerCharacter::BeginPlay()
 	Super::BeginPlay();
 
 	// 三档速度是移动曲线横轴（0停/1走/2跑/3冲刺）的锚点，统一从这里同步给移动组件
-	if (UExtraGameMovementComponent* MoveComp = Cast<UExtraGameMovementComponent>(GetCharacterMovement()))
+	if (UExtraGameMovementComponent* MoveComp = GetGameMovementComponent())
 	{
 		MoveComp->SetGaitSpeeds(WalkSpeed, RunSpeed, SprintSpeed);
 	}
@@ -403,8 +441,6 @@ void AExtraPlayerCharacter::OnDeathStateChanged(bool bDead)
 		// 复位移动输入状态：输入已禁用，残留的“正在移动”会让服务端继续按移动处理
 		bHasMoveInput = false;
 		bResumedFromStop = false;
-		ForwardDirectionInput = 0.f;
-		RightDirectionInput = 0.f;
 		InputDirection = FVector::ZeroVector;
 
 		if (HasAuthority())
@@ -575,7 +611,7 @@ void AExtraPlayerCharacter::Move(const FInputActionValue& InputActionValue)
 		
 		// 按下即结束停步：清停步请求、停掉停步/转身 Montage，并通知服务端恢复移动。
 		// 后续 AddMovementInput 当帧生效，由 CMC 接管移动与旋转（RootMotion Montage 不再挡路）。
-		if (UExtraGameAnimInstance* GameAI = Cast<UExtraGameAnimInstance>(GetMesh()->GetAnimInstance()))
+		if (UExtraGameAnimInstance* GameAI = GetGameAnimInstance())
 		{
 			GameAI->ClearStopRequest();
 		}
@@ -616,11 +652,11 @@ void AExtraPlayerCharacter::Move(const FInputActionValue& InputActionValue)
 		const FVector RawInputDir = RawInputWorld / InputMagnitude;
 
 		//Vector2D中Y为前后，X为右左，是平面坐标系
-		ForwardDirectionInput = InputVal.Y;
-		RightDirectionInput = InputVal.X;
+		const float ForwardInput = InputVal.Y;
+		const float RightInput = InputVal.X;
 
 		// 每帧用「当前输入方向」更新目标朝向，供松手瞬间判断急停(QuickStop)还是转身(Turn) montage。
-		CalculateTargetDelta(ForwardDirectionInput, RightDirectionInput);
+		CalculateTargetDelta(ForwardInput, RightInput);
 
 		InputDirection = RawInputDir;
 
@@ -652,7 +688,7 @@ void AExtraPlayerCharacter::StopMoveInput(const FInputActionValue& InputActionVa
 		return;
 	}
 
-	LastMoveInputDuration = GetWorld()->GetTimeSeconds() - MoveInputStartTime;
+	const float HoldDuration = GetWorld()->GetTimeSeconds() - MoveInputStartTime;
 
 	const bool bResumed = bResumedFromStop;
 	bResumedFromStop = false;
@@ -670,27 +706,17 @@ void AExtraPlayerCharacter::StopMoveInput(const FInputActionValue& InputActionVa
 	// 冲刺速度只由权威端清（Server_SetMoveInputState → 复制），客户端的 SetSprinting 是 no-op
 	EndSprint();
 
-	ForwardDirectionInput = 0.f;
-	RightDirectionInput = 0.f;
 	InputDirection = FVector::ZeroVector;
 
 	// 仅在仍有非停步类 Montage（Evade / 攻击等）播放时才跳过松手停步，避免松手去打断战斗动作。
 	// 不能用 IsAnyMontagePlaying() 判断：它等价于 MontageInstances.Num()>0，
 	// 被本次按下打断、正处 BlendOut 的停步 Montage 仍留在实例数组中会使其返回 true，
 	// 导致快速连点变向时松手若落在此BlendOut窗口内会被直接吞掉，无法重新触发快速停步。
-	if (UAnimInstance* AnimInst = GetMesh()->GetAnimInstance())
+	if (UAnimInstance* AnimInst = GetOwnerAnimInstance())
 	{
-		if (UAnimMontage* ActiveMontage = AnimInst->GetCurrentActiveMontage())
+		if (const UAnimMontage* ActiveMontage = AnimInst->GetCurrentActiveMontage())
 		{
-			if (ActiveMontage != LeftRunStopMontage &&
-				ActiveMontage != RightRunStopMontage &&
-				ActiveMontage != LeftWalkStopMontage &&
-				ActiveMontage != RightWalkStopMontage &&
-				ActiveMontage != LeftSprintStopMontage &&
-				ActiveMontage != RightSprintStopMontage &&
-				ActiveMontage != LeftQuickStopRunMontage &&
-				ActiveMontage != RightQuickStopRunMontage &&
-				ActiveMontage != SprintTurnMontage)
+			if (!IsStopMontage(ActiveMontage))
 			{
 				// 输入状态仍要同步给服务器，但不触发停步（本次松手被战斗动作接管）
 				Server_SetMoveInputState(false, EMoveReleaseAction::None, TargetYaw);
@@ -703,7 +729,7 @@ void AExtraPlayerCharacter::StopMoveInput(const FInputActionValue& InputActionVa
 	// 急停/转身 Montage 是本端直接播的，只在 Server_SetMoveInputState 里挡不够
 	if (const UCharacterMovementComponent* MoveComp = GetCharacterMovement(); MoveComp && MoveComp->IsFalling())
 	{
-		if (UExtraGameAnimInstance* AI = Cast<UExtraGameAnimInstance>(GetMesh() ? GetMesh()->GetAnimInstance() : nullptr))
+		if (UExtraGameAnimInstance* AI = GetGameAnimInstance())
 		{
 			AI->ClearStopRequest();
 		}
@@ -715,7 +741,7 @@ void AExtraPlayerCharacter::StopMoveInput(const FInputActionValue& InputActionVa
 	// 短按松手回到“对应方向的急停”；按住松手走正常停步。
 	if (bResumed)
 	{
-		if (LastMoveInputDuration < MoveHoldResumeTime)
+		if (HoldDuration < MoveHoldResumeTime)
 		{
 			// 短按：直接播两个配置急停 Montage 中的对应侧，不等落脚点。
 			// 左右选择沿用急停逻辑：TargetDelta <= 0 取左。
@@ -732,7 +758,7 @@ void AExtraPlayerCharacter::StopMoveInput(const FInputActionValue& InputActionVa
 		}
 
 		// 按住：正常停步
-		if (UExtraGameAnimInstance* AI = Cast<UExtraGameAnimInstance>(GetMesh()->GetAnimInstance()))
+		if (UExtraGameAnimInstance* AI = GetGameAnimInstance())
 		{
 			AI->ClearStopRequest();
 			AI->RequestStop();
@@ -745,12 +771,12 @@ void AExtraPlayerCharacter::StopMoveInput(const FInputActionValue& InputActionVa
 	// 正常松手：直接结算，由对应分支自己发 RPC。
 	// 不要在这之前先发一次 (false, None)：它会把 RepPendingAction 立刻压成 None，
 	// 紧接着的动作值会被代理漏掉（重构前就是这个行为，代理能正常播）
-	ResolveStopDecision(LastMoveInputDuration);
+	ResolveStopDecision(HoldDuration);
 }
 
 bool AExtraPlayerCharacter::IsStopPipelineActive() const
 {
-	const UExtraGameAnimInstance* AI = GetMesh() ? Cast<UExtraGameAnimInstance>(GetMesh()->GetAnimInstance()) : nullptr;
+	const UExtraGameAnimInstance* AI = GetGameAnimInstance();
 	if (AI && AI->bRequestStop)
 	{
 		return true;
@@ -761,23 +787,10 @@ bool AExtraPlayerCharacter::IsStopPipelineActive() const
 
 bool AExtraPlayerCharacter::IsStopMontagePlaying() const
 {
-	UAnimInstance* AnimInst = GetMesh() ? GetMesh()->GetAnimInstance() : nullptr;
-	if (!AnimInst)
-	{
-		return false;
-	}
+	UAnimInstance* AnimInst = GetOwnerAnimInstance();
 
 	// 停步/急停/转身都要认，缺一组就会把正在播的停步当成"没有停步"，后续判定全错
-	const UAnimMontage* ActiveMontage = AnimInst->GetCurrentActiveMontage();
-	return ActiveMontage == LeftRunStopMontage
-		|| ActiveMontage == RightRunStopMontage
-		|| ActiveMontage == LeftWalkStopMontage
-		|| ActiveMontage == RightWalkStopMontage
-		|| ActiveMontage == LeftSprintStopMontage
-		|| ActiveMontage == RightSprintStopMontage
-		|| ActiveMontage == LeftQuickStopRunMontage
-		|| ActiveMontage == RightQuickStopRunMontage
-		|| ActiveMontage == SprintTurnMontage;
+	return AnimInst && IsStopMontage(AnimInst->GetCurrentActiveMontage());
 }
 
 void AExtraPlayerCharacter::ResolveStopDecision(float HoldDuration)
@@ -785,19 +798,11 @@ void AExtraPlayerCharacter::ResolveStopDecision(float HoldDuration)
 	const float TargetDelta = GetTargetDelta();
 	
 	// 挂起期间可能已经进了战斗动作：这时放弃本次停步，别把停步/急停压在攻击 Montage 上
-	if (UAnimInstance* AnimInst = GetMesh() ? GetMesh()->GetAnimInstance() : nullptr)
+	if (UAnimInstance* AnimInst = GetOwnerAnimInstance())
 	{
-		if (UAnimMontage* ActiveMontage = AnimInst->GetCurrentActiveMontage())
+		if (const UAnimMontage* ActiveMontage = AnimInst->GetCurrentActiveMontage())
 		{
-			if (ActiveMontage != LeftRunStopMontage &&
-				ActiveMontage != RightRunStopMontage &&
-				ActiveMontage != LeftWalkStopMontage &&
-				ActiveMontage != RightWalkStopMontage &&
-				ActiveMontage != LeftSprintStopMontage &&
-				ActiveMontage != RightSprintStopMontage &&
-				ActiveMontage != LeftQuickStopRunMontage &&
-				ActiveMontage != RightQuickStopRunMontage &&
-				ActiveMontage != SprintTurnMontage)
+			if (!IsStopMontage(ActiveMontage))
 			{
 				return;
 			}
@@ -815,7 +820,7 @@ void AExtraPlayerCharacter::ResolveStopDecision(float HoldDuration)
 			return;
 		}
 
-		const UExtraGameAnimInstance* AI = Cast<UExtraGameAnimInstance>(GetMesh() ? GetMesh()->GetAnimInstance() : nullptr);
+		const UExtraGameAnimInstance* AI = GetGameAnimInstance();
 		const bool bLeft = AI ? AI->WasLeftFootPlanted() : true;
 
 		PlayStopMontageForMode(bLeft, EStopMontageGait::Sprint);
@@ -838,7 +843,7 @@ void AExtraPlayerCharacter::ResolveStopDecision(float HoldDuration)
 	else
 	{
 		// 停步：锁速等待落脚点，由 AnimInstance 在落脚点起播，并通知服务器同一瞬间起播
-		if (UExtraGameAnimInstance* AI = Cast<UExtraGameAnimInstance>(GetMesh()->GetAnimInstance()))
+		if (UExtraGameAnimInstance* AI = GetGameAnimInstance())
 		{
 			AI->ClearStopRequest();
 			AI->RequestStop();
@@ -880,7 +885,7 @@ void AExtraPlayerCharacter::Jump()
 	}
 
 	// 跳跃时清除停步请求，防止落地后误触发 Stop
-	if (UExtraGameAnimInstance* AI = Cast<UExtraGameAnimInstance>(GetMesh() ? GetMesh()->GetAnimInstance() : nullptr))
+	if (UExtraGameAnimInstance* AI = GetGameAnimInstance())
 	{
 		AI->ClearStopRequest();
 
@@ -1053,12 +1058,7 @@ void AExtraPlayerCharacter::PlayQuickStopMontage(bool bLeft)
 	}
 
 	// 模拟代理从 0 起播：和服务器只差一个 RTT 的进度，引擎的位置修正量很小
-	if (UAnimInstance* AnimInst = GetMesh() ? GetMesh()->GetAnimInstance() : nullptr)
-	{
-		AnimInst->Montage_Play(MontageToPlay, 1.f, EMontagePlayReturnType::MontageLength, 0.f, true);
-		AnimInst->OnMontageEnded.RemoveAll(this);
-		AnimInst->OnMontageEnded.AddDynamic(this, &AExtraPlayerCharacter::OnStopMontageEnded);
-	}
+	PlayStopMontageWithEndDelegate(MontageToPlay);
 }
 
 void AExtraPlayerCharacter::UpdateSprintTurnWarpTarget()
@@ -1091,17 +1091,12 @@ void AExtraPlayerCharacter::PlaySprintTurnMontage()
 	UpdateSprintTurnWarpTarget();
 
 	// 转身 montage 结束（播完/被打断）时清零停步请求与残留速度，
-	if (UAnimInstance* AnimInst = GetMesh() ? GetMesh()->GetAnimInstance() : nullptr)
-	{
-		AnimInst->Montage_Play(SprintTurnMontage, 1.f, EMontagePlayReturnType::MontageLength, 0.f, true);
-		AnimInst->OnMontageEnded.RemoveAll(this);
-		AnimInst->OnMontageEnded.AddDynamic(this, &AExtraPlayerCharacter::OnStopMontageEnded);
-	}
+	PlayStopMontageWithEndDelegate(SprintTurnMontage);
 }
 
 bool AExtraPlayerCharacter::IsSprintTurnPlaying() const
 {
-	UAnimInstance* AnimInst = GetMesh() ? GetMesh()->GetAnimInstance() : nullptr;
+	UAnimInstance* AnimInst = GetOwnerAnimInstance();
 	return AnimInst && SprintTurnMontage && AnimInst->Montage_IsPlaying(SprintTurnMontage);
 }
 
@@ -1155,12 +1150,7 @@ void AExtraPlayerCharacter::PlayStopMontageForMode(bool bLeft, EStopMontageGait 
 		return;
 	}
 
-	if (UAnimInstance* AnimInst = GetMesh() ? GetMesh()->GetAnimInstance() : nullptr)
-	{
-		AnimInst->Montage_Play(MontageToPlay, 1.f, EMontagePlayReturnType::MontageLength, 0.f, true);
-		AnimInst->OnMontageEnded.RemoveAll(this);
-		AnimInst->OnMontageEnded.AddDynamic(this, &AExtraPlayerCharacter::OnStopMontageEnded);
-	}
+	PlayStopMontageWithEndDelegate(MontageToPlay);
 }
 
 void AExtraPlayerCharacter::PlayJumpMontage(bool bLeft)
@@ -1174,7 +1164,7 @@ void AExtraPlayerCharacter::PlayJumpMontage(bool bLeft)
 	}
 
 	// 起跳是瞬时动作，不参与停步的 OnMontageEnded 收尾
-	if (UAnimInstance* AnimInst = GetMesh() ? GetMesh()->GetAnimInstance() : nullptr)
+	if (UAnimInstance* AnimInst = GetOwnerAnimInstance())
 	{
 		AnimInst->Montage_Play(MontageToPlay, 1.f, EMontagePlayReturnType::MontageLength, 0.f, true);
 	}
@@ -1182,15 +1172,7 @@ void AExtraPlayerCharacter::PlayJumpMontage(bool bLeft)
 
 void AExtraPlayerCharacter::OnStopMontageEnded(UAnimMontage* Montage, bool bInterrupted)
 {
-	if (Montage != LeftQuickStopRunMontage &&
-		Montage != RightQuickStopRunMontage &&
-		Montage != SprintTurnMontage &&
-		Montage != LeftRunStopMontage &&
-		Montage != RightRunStopMontage &&
-		Montage != LeftWalkStopMontage &&
-		Montage != RightWalkStopMontage &&
-		Montage != LeftSprintStopMontage &&
-		Montage != RightSprintStopMontage)
+	if (!IsStopMontage(Montage))
 	{
 		return;
 	}
@@ -1199,13 +1181,13 @@ void AExtraPlayerCharacter::OnStopMontageEnded(UAnimMontage* Montage, bool bInte
 	// 否则正常播完会走下面的清零速度分支，冲刺被打断、动画状态回退，结束瞬间出现朝向/姿态跳变
 	if (Montage == SprintTurnMontage)
 	{
-		if (UExtraGameAnimInstance* AI = Cast<UExtraGameAnimInstance>(GetMesh()->GetAnimInstance()))
+		if (UExtraGameAnimInstance* AI = GetGameAnimInstance())
 		{
 			AI->ClearStopRequest();
 		}
 
 		// MW 的最终旋转可能在本帧缓存同步之后才生效，把旋转缓存对齐到当前朝向，
-		if (UExtraGameMovementComponent* MoveComp = Cast<UExtraGameMovementComponent>(GetCharacterMovement()))
+		if (UExtraGameMovementComponent* MoveComp = GetGameMovementComponent())
 		{
 			MoveComp->SyncRotationCache();
 		}
@@ -1217,7 +1199,7 @@ void AExtraPlayerCharacter::OnStopMontageEnded(UAnimMontage* Montage, bool bInte
 
 	UCharacterMovementComponent* CMC = GetCharacterMovement();
 	
-	if (UExtraGameAnimInstance* AI = Cast<UExtraGameAnimInstance>(GetMesh()->GetAnimInstance()))
+	if (UExtraGameAnimInstance* AI = GetGameAnimInstance())
 	{
 		AI->ClearStopRequest();
 
@@ -1240,7 +1222,7 @@ void AExtraPlayerCharacter::Server_SendInputDirection_Implementation(FVector Inp
 
 void AExtraPlayerCharacter::CancelStopMontageIfPlaying() const 
 {
-	UAnimInstance* AnimInst = GetMesh()->GetAnimInstance();
+	UAnimInstance* AnimInst = GetOwnerAnimInstance();
 	if (!AnimInst)
 	{
 		return;
@@ -1252,12 +1234,8 @@ void AExtraPlayerCharacter::CancelStopMontageIfPlaying() const
 		GameAI->ClearStopRequest();
 	}
 	
-	const UAnimMontage* StopMontages[] = {
-		LeftQuickStopRunMontage, RightQuickStopRunMontage,
-		SprintTurnMontage,
-		LeftRunStopMontage, RightRunStopMontage,
-		LeftWalkStopMontage, RightWalkStopMontage,
-		LeftSprintStopMontage, RightSprintStopMontage };
+	TArray<const UAnimMontage*> StopMontages;
+	GetStopMontages(StopMontages);
 
 	FString StoppedNames;
 	for (const UAnimMontage* StopMontage : StopMontages)

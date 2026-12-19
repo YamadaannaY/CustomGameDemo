@@ -1,6 +1,5 @@
 #include "ExtraAICharacter.h"
 #include "Components/CapsuleComponent.h"
-#include "ExtractGameCharacter/GAS/ExtraAbilitySystemComponent.h"
 
 AExtraAICharacter::AExtraAICharacter(const FObjectInitializer& ObjectInitializer)
 	: Super(ObjectInitializer)
@@ -12,22 +11,6 @@ AExtraAICharacter::AExtraAICharacter(const FObjectInitializer& ObjectInitializer
 		Capsule->SetCollisionObjectType(ECC_Pawn);
 		Capsule->SetCollisionResponseToChannel(WeaponTraceChannel.GetValue(), ECR_Block);
 	}
-}
-
-void AExtraAICharacter::ServerSideInit()
-{
-	if (bGASInitialized)
-	{
-		return;
-	}
-
-	if (AbilitySystemComponent)
-	{
-		AbilitySystemComponent->InitAbilityActorInfo(this, this);
-		AbilitySystemComponent->ServerSideInit();
-	}
-	
-	bGASInitialized = true;
 }
 
 void AExtraAICharacter::BeginPlay()
