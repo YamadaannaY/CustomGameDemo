@@ -54,16 +54,16 @@ void UExtraGameMovementComponent::SetGaitSpeeds(float InWalk, float InRun, float
 	GaitWalkSpeed = InWalk;
 	GaitRunSpeed = InRun;
 	GaitSprintSpeed = InSprint;
+
+	if (GaitRunSpeed <= GaitWalkSpeed || GaitSprintSpeed <= GaitRunSpeed)
+	{
+		UE_LOG(LogTemp, Error, TEXT("三档速度配置错误！"));
+	}
 }
 
 float UExtraGameMovementComponent::GetMappedSpeed() const
 {
 	const float Speed = Velocity.Size2D();
-
-	if (GaitRunSpeed <= GaitWalkSpeed || GaitSprintSpeed <= GaitRunSpeed)
-	{
-		UE_LOG(LogTemp,Error,TEXT("三档速度配置错误！"));
-	}
 
 	/*	在三档速度区间内进行映射	*/
 
@@ -201,8 +201,6 @@ void UExtraGameMovementComponent::PhysicsRotation(float DeltaTime)
 	}
 
 	// 地面且启用 OrientToMovement：由本项目的双层插值接管地面转向。
-	// 其余运动模式（空中 / 游泳 / 飞行）以及 bUseControllerDesiredRotation 分支
-	// 全部交回基类，保持原有行为。
 	if (IsMovingOnGround() && bOrientRotationToMovement)
 	{
 		// 「最后有效方向」只在地面转向里使用：无输入时沿用上一次的方向，避免松手瞬间方向乱飘。
@@ -218,7 +216,7 @@ void UExtraGameMovementComponent::PhysicsRotation(float DeltaTime)
 		return;
 	}
 
-	// 空中
+	// 空中：独立双层插值，速率乘 AirRotationScale
 	if (IsFalling())
 	{
 		CustomAirRotation(DeltaTime);
@@ -320,17 +318,14 @@ void UExtraGameMovementComponent::CustomPhysicsRotation(float DeltaTime)
 	const bool bHasMovementInput = !Acceleration.IsNearlyZero();
 
 	// 有输入就转（含原地转身）；无输入但仍有惯性时继续收敛。
-	const bool bShouldRotate = bHasMovementInput || Speed > FallbackRotationSpeed;
-
-	const float GroundedRate = CalculateGroundedRotationRate();
-	
-	//  有输入就转；已松手但速度还快时也允许回正
-	if (!bShouldRotate)
+	if (!bHasMovementInput && Speed <= FallbackRotationSpeed)
 	{
 		return;
 	}
 
-	// 本函数只在地面分支被调用；空中转向已交回基类 PhysicsRotation。
+	const float GroundedRate = CalculateGroundedRotationRate();
+
+	// 本函数只在地面分支被调用；空中转向由 CustomAirRotation 处理。
 	SmoothCharacterRotation(LastRotationTarget, TargetRotationInterpSpeed, GroundedRate, DeltaTime);
 }
 
@@ -402,7 +397,7 @@ float UExtraGameMovementComponent::CalculateGroundedRotationRate() const
 	if (MaxCameraYawRate > 0.f)
 	{
 		const float CameraYawRateScale = MapRangeClamped(
-			GetCameraYawRate(), 0.f, MaxCameraYawRate, 1.f, FMath::Max(MaxCameraYawRateMultiplier, 1.f));
+			CachedCameraYawRate, 0.f, MaxCameraYawRate, 1.f, FMath::Max(MaxCameraYawRateMultiplier, 1.f));
 		Rate *= CameraYawRateScale;
 	}
 	

@@ -10,11 +10,12 @@ class UCurveVector;
 
 /*
  *  项目用CMC
- * -地面旋转：双层插值（目标朝向匀速逼近最后一次有效速度朝向+角色朝向指数逼近目标朝向） + 转向速率曲线（按速度档位读取）+ 相机转速放大（相机速度越大，转向速度越快以实现跟手效果）
- *  + 总角差增幅（离最终意图越远，第二层收敛越快；只减小跟踪滞后，不改变第一段匀速斜坡的峰值转速）
- *  （由 bUseCustomPhysicsRotation 控制，关闭后完全交回基类 PhysicsRotation）
- * -空中 / 游泳 / 飞行等其余模式：仍由基类 UCharacterMovementComponent::PhysicsRotation 处理
- * -MovementCurve 按速度档位驱动最大加速度/刹车减速度/地面摩擦
+ * - 地面旋转：双层插值（中间目标匀速逼近最后一次有效输入方向 + 角色朝向指数逼近中间目标）
+ *   + 转向速率曲线（按速度档位读取）+ 相机转速放大（相机速度越大转向越快，跟手）
+ *   （由 bUseCustomPhysicsRotation 控制，关闭后完全交回基类 PhysicsRotation）
+ * - 空中旋转：复用同一套双层插值，速率乘 AirRotationScale（CustomAirRotation）
+ * - 游泳 / 飞行等其余模式：交回基类 UCharacterMovementComponent::PhysicsRotation 处理
+ * - MovementCurve 按速度档位驱动最大加速度/刹车减速度/地面摩擦
  */
 UCLASS(ClassGroup=(Custom), meta=(BlueprintSpawnableComponent))
 class EXTRACTGAMECHARACTER_API UExtraGameMovementComponent : public UCharacterMovementComponent
@@ -124,9 +125,6 @@ private:
 	//空中转向：与地面同一套双层插值，速率乘 AirRotationScale
 	void CustomAirRotation(float DeltaTime);
 
-	// 临时调试用：空中转向日志节流时间，排查完成后删除
-	float DebugAirRotLogTime = 0.f;
-	
 	/* 双层插值：TargetRotation 匀速逼近目标，角色再指数逼近 TargetRotation
 	 * 原生PhysicsRot目标朝向为加速度方向，用RotationRate单层插值逼近，这导致切换输入时方向跳变，插值会在旋转最开始速度很快，然后指数衰减
 	 * 而且只有一个Rate参数，同时决定了起手跳变速度和收敛速度
@@ -139,9 +137,6 @@ private:
 
 	// 把水平速度方向按限速旋转向当前输入方向（见 bSteerVelocityToInput）
 	void SteerVelocityTowardsInput(float DeltaTime);
-	
-	// 本帧相机 yaw 变化率（deg/s）
-	float GetCameraYawRate() const { return CachedCameraYawRate; }
 
 	float GaitWalkSpeed = 250.f;
 	float GaitRunSpeed = 600.f;

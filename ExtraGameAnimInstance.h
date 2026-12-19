@@ -1,7 +1,6 @@
 #pragma once
 
 #include "CoreMinimal.h"
-#include "ExtraPlayerCharacter.h"
 #include "AN/AN_FootPlant.h"
 #include "Animation/AnimInstance.h"
 #include "Animation/AnimSequence.h"
@@ -42,7 +41,6 @@ public:
 	
 	virtual void NativeInitializeAnimation() override;
 	virtual void NativeUpdateAnimation(float DeltaSeconds) override;
-	virtual void NativeThreadSafeUpdateAnimation(float DeltaSeconds) override;
 	
 	//是否具有移动输入->加速度。
 	UFUNCTION(BlueprintCallable,meta=(BlueprintThreadSafe))
@@ -139,8 +137,6 @@ public:
 	float GetAnimCurveClamped(const FName& Name, float Bias, float ClampMin,float ClampMax) const;
 
 private:
-	FVector CacheVelocity = FVector::ZeroVector;
-
 	// 本次停步请求的起始时刻，配合 StopRequestTimeout 做超时兜底
 	float StopRequestTime = 0.f;
 
@@ -154,9 +150,9 @@ private:
 	// 最近一次落地的左右脚（起跳选段用）
 	bool bLastFootLeft = true;
 	
-	bool bisFalling;
-	bool bisJumping;
-	bool bisWalking;
+	bool bisFalling = false;
+	bool bisJumping = false;
+	bool bisWalking = false;
 	
 	UPROPERTY()
 	AExtraPlayerCharacter* OwnerCharacter;

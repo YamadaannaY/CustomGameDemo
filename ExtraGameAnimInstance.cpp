@@ -18,7 +18,7 @@ void UExtraGameAnimInstance::OnFootPlantNotify(EFootPlant Foot)
 
 	if (OwnerCharacter)
 	{
-		const bool bLeft = (Foot == EFootPlant::Left);
+		const bool bLeft = bLastFootLeft;
 
 		// Run/Walk/Sprint 走同一条停步路径，由松手瞬间锁定的步态选对应的 Stop Montage
 		const EStopMontageGait Gait = OwnerCharacter->GetPendingStopGait();
@@ -70,7 +70,7 @@ void UExtraGameAnimInstance::NativeUpdateAnimation(float DeltaSeconds)
 {
 	Super::NativeUpdateAnimation(DeltaSeconds);
 
-	if (OwnerMovementComp)
+	if (OwnerCharacter && OwnerMovementComp)
 	{
 		// JumpCurrentCount 是 ACharacter 的非复制成员（模拟代理上恒为 0），改用角色上复制来的滞空状态；
 		// 但那份复制值要晚一个 RTT 才到，模拟代理在起跳瞬间会把它误判成掉落
@@ -92,7 +92,7 @@ void UExtraGameAnimInstance::NativeUpdateAnimation(float DeltaSeconds)
 	}
 
 	//进入空中立刻清理停步
-	if (bisFalling || bisJumping)
+	if ((bisFalling || bisJumping) && bRequestStop)
 	{
 		ClearStopRequest();
 	}
@@ -108,21 +108,15 @@ void UExtraGameAnimInstance::NativeUpdateAnimation(float DeltaSeconds)
 	{
 		bIsMoving = GroundSpeed > 3.f && OwnerMovementComp->IsMovingOnGround();
 
-		//缓存速度用来处理停步，停步触发时，GroundSpeed不会再更新，保持在那个值并使用专用减速度进行减速
+		// 停步请求期间 GroundSpeed 保持原值，待专用减速度减速
 		if (!bRequestStop)
 		{
-			CacheVelocity = OwnerCharacter->GetVelocity();
-			GroundSpeed = CacheVelocity.Size2D();
+			GroundSpeed = OwnerCharacter->GetVelocity().Size2D();
 		}
 	}
 
 	//待机动作更新
 	UpdateIdleActionSystem(DeltaSeconds);
-}
-
-void UExtraGameAnimInstance::NativeThreadSafeUpdateAnimation(float DeltaSeconds)
-{
-	Super::NativeThreadSafeUpdateAnimation(DeltaSeconds);
 }
 
 int32 UExtraGameAnimInstance::PickNextIdleAction()
@@ -180,9 +174,12 @@ void UExtraGameAnimInstance::UpdateIdleActionSystem(float DeltaSeconds)
 {
 	if (bIsMoving || bisFalling || bisJumping)
 	{
+		if (IdlePhaseTimer != 0.f || IdleActionIndex != 0 || CurrentIdleActionSequence != nullptr)
+		{
 			IdlePhaseTimer = 0.f;
-		IdleActionIndex = 0;
-		CurrentIdleActionSequence = nullptr;
+			IdleActionIndex = 0;
+			CurrentIdleActionSequence = nullptr;
+		}
 		return;
 	}
 
