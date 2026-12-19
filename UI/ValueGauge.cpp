@@ -64,9 +64,7 @@ void UValueGauge::SetAndBoundToShieldAttribute(UAbilitySystemComponent* AbilityS
 		CacheShieldValue = ShieldVal;
 		const float MaxHealth = AbilitySystemComponent->GetGameplayAttributeValue(
 			UExtraGameAttributeSet::GetMaxHealthAttribute(), bFound);
-		const float ShieldPercent = (MaxHealth > 0.f) ? FMath::Clamp(ShieldVal / MaxHealth, 0.f, 1.f) : 0.f;
-		ShieldBar->SetPercent(ShieldPercent);
-		ShieldBar->SetVisibility(ShieldVal > 0.f ? ESlateVisibility::SelfHitTestInvisible : ESlateVisibility::Collapsed);
+		RefreshShieldBar(MaxHealth);
 	}
 
 	// 监听 Shield 属性变化（MaxHealth 变化已在 SetAndBoundToGameplayAttribute 中绑定，
@@ -110,13 +108,7 @@ void UValueGauge::SetValue(float NewValue, float NewMaxValue)
 	ProgressBar->SetPercent(NewPercent);
 
 	// 同时刷新 ShieldBar——分母（MaxHealth）变化后需更新 Shield/MaxHealth
-	if (ShieldBar)
-	{
-		const float ShieldPercent = FMath::Clamp(CacheShieldValue / NewMaxValue, 0.f, 1.f);
-		ShieldBar->SetPercent(ShieldPercent);
-		ShieldBar->SetVisibility(CacheShieldValue > 0.f
-			? ESlateVisibility::SelfHitTestInvisible : ESlateVisibility::Collapsed);
-	}
+	RefreshShieldBar(NewMaxValue);
 
 	//ValueText的设置，设置没有小数点，并且规定了Text的格式，传入值
 	const FNumberFormattingOptions FormatOps =
@@ -133,10 +125,22 @@ void UValueGauge::SetShieldFillColor(FLinearColor NewColor)
 {
 	if (ShieldBar)
 	{
-		ShieldBar->SetFillColorAndOpacity(FLinearColor::White);
 		ShieldBar->SetFillColorAndOpacity(NewColor);
 		ShieldBar->SynchronizeProperties();
 	}
+}
+
+void UValueGauge::RefreshShieldBar(float MaxHealth)
+{
+	if (!ShieldBar)
+	{
+		return;
+	}
+
+	const float ShieldPercent = (MaxHealth > 0.f) ? FMath::Clamp(CacheShieldValue / MaxHealth, 0.f, 1.f) : 0.f;
+	ShieldBar->SetPercent(ShieldPercent);
+	ShieldBar->SetVisibility(CacheShieldValue > 0.f
+		? ESlateVisibility::SelfHitTestInvisible : ESlateVisibility::Collapsed);
 }
 
 void UValueGauge::ValueChanged(const FOnAttributeChangeData& ChangeData)
@@ -152,13 +156,5 @@ void UValueGauge::MaxValueChanged(const FOnAttributeChangeData& ChangeData)
 void UValueGauge::ShieldChanged(const FOnAttributeChangeData& ChangeData)
 {
 	CacheShieldValue = ChangeData.NewValue;
-	const float MaxHealth = CacheMaxValue;
-	const float ShieldPercent = (MaxHealth > 0.f) ? FMath::Clamp(ChangeData.NewValue / MaxHealth, 0.f, 1.f) : 0.f;
-
-	if (ShieldBar)
-	{
-		ShieldBar->SetPercent(ShieldPercent);
-		ShieldBar->SetVisibility(ChangeData.NewValue > 0.f
-			? ESlateVisibility::SelfHitTestInvisible : ESlateVisibility::Collapsed);
-	}
+	RefreshShieldBar(CacheMaxValue);
 }

@@ -1,5 +1,3 @@
-// Fill out your copyright notice in the Description page of Project Settings.
-
 #pragma once
 
 #include "CoreMinimal.h"
@@ -40,6 +38,9 @@ private:
 
 	//Shield属性值变化的回调
 	void ShieldChanged(const FOnAttributeChangeData& ChangeData);
+
+	// 按当前缓存的护盾值与给定最大生命值刷新 ShieldBar 百分比与显隐
+	void RefreshShieldBar(float MaxHealth);
 
 	// 初始占位：CacheValue=0 防未初始化；CacheMaxValue=-1 表示「从未就绪」，
 	// 用于区分「绑定早于属性复制（Max 短暂为 0，正常时序）」与「有效 Max 异常归零（应报警）」

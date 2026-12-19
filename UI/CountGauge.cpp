@@ -48,22 +48,14 @@ void UCountGauge::UpdateGauge(const FOnAttributeChangeData& Data)
 void UCountGauge::RefreshIcons(float Energy)
 {
 	// 满一格亮一个：100 / 200 / 300
-	if (Icon1)
+	UImage* Icons[3] = { Icon1, Icon2, Icon3 };
+	for (int32 i = 0; i < 3; ++i)
 	{
-		Icon1->SetVisibility(Energy >= IconUnlockStep
-			? ESlateVisibility::HitTestInvisible
-			: ESlateVisibility::Hidden);
-	}
-	if (Icon2)
-	{
-		Icon2->SetVisibility(Energy >= IconUnlockStep * 2.f
-			? ESlateVisibility::HitTestInvisible
-			: ESlateVisibility::Hidden);
-	}
-	if (Icon3)
-	{
-		Icon3->SetVisibility(Energy >= IconUnlockStep * 3.f
-			? ESlateVisibility::HitTestInvisible
-			: ESlateVisibility::Hidden);
+		if (Icons[i])
+		{
+			Icons[i]->SetVisibility(Energy >= IconUnlockStep * static_cast<float>(i + 1)
+				? ESlateVisibility::HitTestInvisible
+				: ESlateVisibility::Hidden);
+		}
 	}
 }

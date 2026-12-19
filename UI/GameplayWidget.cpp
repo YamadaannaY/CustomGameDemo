@@ -1,5 +1,3 @@
-// Fill out your copyright notice in the Description page of Project Settings.
-
 #include "GameplayWidget.h"
 #include "ExtractGameCharacter/UI/ValueGauge.h"
 #include "ExtractGameCharacter/UI/CountGauge.h"
