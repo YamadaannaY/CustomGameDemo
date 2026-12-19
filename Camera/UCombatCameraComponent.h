@@ -138,6 +138,9 @@ protected:
 	void CacheCameraComponents();
 
 private:
+	// 调试覆盖：CVar 开启时把调试参数组装为请求，返回是否启用
+	bool BuildDebugOverrideRequest(FCombatCameraRequest& OutRequest) const;
+
 	UPROPERTY()
 	TObjectPtr<USpringArmComponent> CameraBoom;
 

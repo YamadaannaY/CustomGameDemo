@@ -85,32 +85,22 @@ void ULockOnComponent::OnRep_CurrentLockTarget()
 void ULockOnComponent::LogLockTargetChanged() const
 {
 	if (GetOwnerRole() == ROLE_SimulatedProxy || GetOwnerRole()==ROLE_Authority) return ;
-	
+
 	AActor* MyOwner = GetOwner();
 	if (!MyOwner)
 	{
-		return ; 	
+		return ;
 	}
-	
-	FString OwnerName = MyOwner->GetName();
-	
-	if (AActor* NewTarget = CurrentLockTarget.Get())
+
+	const FString OwnerName = MyOwner->GetName();
+	const FString Msg = CurrentLockTarget
+		? FString::Printf(TEXT("[LockOn] %s 锁定目标: %s"), *OwnerName, *CurrentLockTarget->GetName())
+		: FString::Printf(TEXT("[LockOn] %s 锁定目标: 无"), *OwnerName);
+
+	UE_LOG(LogTemp, Warning, TEXT("%s"), *Msg);
+	if (GEngine)
 	{
-		const FString Msg = FString::Printf(TEXT("[LockOn] %s 锁定目标: %s"), *OwnerName,*NewTarget->GetName());
-		UE_LOG(LogTemp, Warning, TEXT("%s"), *Msg);
-		if (GEngine)
-		{
-			GEngine->AddOnScreenDebugMessage(-1, 2.0f, FColor::Cyan, Msg);
-		}
-	}
-	else
-	{
-		const FString Msg = TEXT("[LockOn] %s 锁定目标: 无");
-		UE_LOG(LogTemp, Warning, TEXT("%s"), *Msg);
-		if (GEngine)
-		{
-			GEngine->AddOnScreenDebugMessage(-1, 2.0f, FColor::Cyan, Msg);
-		}
+		GEngine->AddOnScreenDebugMessage(-1, 2.0f, FColor::Cyan, Msg);
 	}
 }
 
@@ -150,33 +140,28 @@ void ULockOnComponent::UpdateLockTarget()
 		QueryParams.AddIgnoredActor(GetOwner());
 
 		TArray<FOverlapResult> Overlaps;
-		if (!GetWorld()->OverlapMultiByChannel(Overlaps, Origin, FQuat::Identity, ECC_Pawn, Shape, QueryParams))
-		{
-			CurrentLockTarget = nullptr;
-		}
-		else
-		{
-			float BestDistSq = TNumericLimits<float>::Max();
-			AActor* BestTarget = nullptr;
-			for (const FOverlapResult& Overlap : Overlaps)
-			{
-				AActor* Candidate = Overlap.GetActor();
-				if (!Candidate || !IsValidTarget(Candidate))
-				{
-					continue;
-				}
+		GetWorld()->OverlapMultiByChannel(Overlaps, Origin, FQuat::Identity, ECC_Pawn, Shape, QueryParams);
 
-				//遍历找到最近的目标
-				const float DistSq = FVector::DistSquared(Origin, Candidate->GetActorLocation());
-				if (DistSq < BestDistSq)
-				{
-					BestDistSq = DistSq;
-					BestTarget = Candidate;
-				}
+		float BestDistSq = TNumericLimits<float>::Max();
+		AActor* BestTarget = nullptr;
+		for (const FOverlapResult& Overlap : Overlaps)
+		{
+			AActor* Candidate = Overlap.GetActor();
+			if (!Candidate || !IsValidTarget(Candidate))
+			{
+				continue;
 			}
 
-			CurrentLockTarget = BestTarget;
+			//遍历找到最近的目标
+			const float DistSq = FVector::DistSquared(Origin, Candidate->GetActorLocation());
+			if (DistSq < BestDistSq)
+			{
+				BestDistSq = DistSq;
+				BestTarget = Candidate;
+			}
 		}
+
+		CurrentLockTarget = BestTarget;
 	}
 
 	// 锁定对象变化时（新锁定 / 解除）：服务端自身赋值不触发 OnRep，这里显式打印一次

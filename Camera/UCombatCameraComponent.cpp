@@ -91,6 +91,38 @@ void UCombatCameraComponent::BeginPlay()
 	}
 }
 
+bool UCombatCameraComponent::BuildDebugOverrideRequest(FCombatCameraRequest& OutRequest) const
+{
+	if (CVarCombatCameraDebugOverride.GetValueOnGameThread() == 0)
+	{
+		return false;
+	}
+
+	OutRequest.bModifyArmLength = true;
+	OutRequest.ArmLength = CVarCombatCameraDebugArmLength.GetValueOnGameThread();
+
+	OutRequest.bModifyArmRotation = true;
+	OutRequest.ArmRotation = FRotator(
+		CVarCombatCameraDebugPitch.GetValueOnGameThread(),
+		CVarCombatCameraDebugYaw.GetValueOnGameThread(),
+		CVarCombatCameraDebugRoll.GetValueOnGameThread());
+
+	OutRequest.bModifyCameraOffsetY = true;
+	OutRequest.CameraOffsetY = CVarCombatCameraDebugLocY.GetValueOnGameThread();
+	OutRequest.bModifyCameraOffsetZ = true;
+	OutRequest.CameraOffsetZ = CVarCombatCameraDebugLocZ.GetValueOnGameThread();
+
+	OutRequest.bModifyFOV = true;
+	OutRequest.FOV = CVarCombatCameraDebugFOV.GetValueOnGameThread();
+
+	OutRequest.BlendInTime = 0.05f;
+	OutRequest.BlendOutTime = 0.2f;
+	OutRequest.InterruptedBlendOutTime = 0.2f;
+	OutRequest.bUseCharacterFacingBasis = (CVarCombatCameraDebugUseCharacterFacing.GetValueOnGameThread() != 0);
+	OutRequest.CharacterFacingTransitionTime = CVarCombatCameraDebugCharacterFacingTransitionTime.GetValueOnGameThread();
+	return true;
+}
+
 void UCombatCameraComponent::TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction)
 {
 	Super::TickComponent(DeltaTime, TickType, ThisTickFunction);
@@ -105,35 +137,10 @@ void UCombatCameraComponent::TickComponent(float DeltaTime, ELevelTick TickType,
 	const FCombatCameraRequest* ActiveReq = FindActiveRequest(&ActiveReqId);
 
 	/* Debug  */
-	
 	// 调试 override：控制台开启后，用 CVar 参数覆盖目标（忽略 Montage 请求）。
-	const bool bDebugOverride = (CVarCombatCameraDebugOverride.GetValueOnGameThread() != 0);
 	FCombatCameraRequest DebugOverride;
-	if (bDebugOverride)
+	if (BuildDebugOverrideRequest(DebugOverride))
 	{
-		DebugOverride.bModifyArmLength = true;
-		DebugOverride.ArmLength = CVarCombatCameraDebugArmLength.GetValueOnGameThread();
-
-		DebugOverride.bModifyArmRotation = true;
-		DebugOverride.ArmRotation = FRotator(
-			CVarCombatCameraDebugPitch.GetValueOnGameThread(),
-			CVarCombatCameraDebugYaw.GetValueOnGameThread(),
-			CVarCombatCameraDebugRoll.GetValueOnGameThread());
-
-		DebugOverride.bModifyCameraOffsetY = true;
-		DebugOverride.CameraOffsetY = CVarCombatCameraDebugLocY.GetValueOnGameThread();
-		DebugOverride.bModifyCameraOffsetZ = true;
-		DebugOverride.CameraOffsetZ = CVarCombatCameraDebugLocZ.GetValueOnGameThread();
-
-		DebugOverride.bModifyFOV = true;
-		DebugOverride.FOV = CVarCombatCameraDebugFOV.GetValueOnGameThread();
-
-		DebugOverride.BlendInTime = 0.05f;
-		DebugOverride.BlendOutTime = 0.2f;
-		DebugOverride.InterruptedBlendOutTime = 0.2f;
-		DebugOverride.bUseCharacterFacingBasis = (CVarCombatCameraDebugUseCharacterFacing.GetValueOnGameThread() != 0);
-		DebugOverride.CharacterFacingTransitionTime = CVarCombatCameraDebugCharacterFacingTransitionTime.GetValueOnGameThread();
-		
 		//更新Req，直接替换栈顶部
 		ActiveReq = &DebugOverride;
 		ActiveReqId = -1;
@@ -168,7 +175,7 @@ void UCombatCameraComponent::TickComponent(float DeltaTime, ELevelTick TickType,
 	//根据BlendTime确定插值速度并更新当前镜头参数（无请求时目标是基准值，走同一套插值）
 	// FInterpTo 用「1/时间」作为速度，BlendTime 越小趋近越快。
 	// NewValue = Current + (Target - Current) * (1 - e^(-InterpSpeed * DeltaTime))
-	const float InterpSpeed = (BlendTime > KINDA_SMALL_NUMBER) ? (1.f / BlendTime) : 10.f;
+	const float InterpSpeed = CalcHijackInterpSpeed(BlendTime);
 		
 	//Vector
 	CurrentLocationOffset = FMath::VInterpTo(CurrentLocationOffset, TargetLoc, DeltaTime, InterpSpeed);
