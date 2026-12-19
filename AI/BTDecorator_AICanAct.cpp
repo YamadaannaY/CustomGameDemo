@@ -1,7 +1,6 @@
 #include "BTDecorator_AICanAct.h"
 #include "Abilities/GameplayAbility.h"
 #include "AbilitySystemComponent.h"
-#include "AbilitySystemInterface.h"
 #include "AIController.h"
 #include "BehaviorTree/BehaviorTreeComponent.h"
 #include "ExtractGameCharacter/ExtraCharacter.h"
@@ -23,8 +22,7 @@ bool UBTDecorator_AICanAct::CalculateRawConditionValue(UBehaviorTreeComponent& O
 		return false;
 	}
 
-	const IAbilitySystemInterface* AbilitySystemInterface = Cast<IAbilitySystemInterface>(SelfCharacter);
-	const UAbilitySystemComponent* ASC = AbilitySystemInterface ? AbilitySystemInterface->GetAbilitySystemComponent() : nullptr;
+	const UAbilitySystemComponent* ASC = SelfCharacter->GetAbilitySystemComponent();
 	if (!ASC)
 	{
 		return true;

@@ -102,13 +102,8 @@ void AExtraAIController::SetMoveInputActive(bool bActive)
 	}
 }
 
-AExtraCharacter* AExtraAIController::GetControlledCharacter() const
-{
-	return Cast<AExtraCharacter>(GetPawn());
-}
-
 UExtraAbilitySystemComponent* AExtraAIController::GetControlledASC() const
 {
-	const AExtraCharacter* AICharacter = GetControlledCharacter();
+	const AExtraCharacter* AICharacter = Cast<AExtraCharacter>(GetPawn());
 	return AICharacter ? Cast<UExtraAbilitySystemComponent>(AICharacter->GetAbilitySystemComponent()) : nullptr;
 }

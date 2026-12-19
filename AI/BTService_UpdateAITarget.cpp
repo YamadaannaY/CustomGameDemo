@@ -8,6 +8,11 @@
 #include "ExtractGameCharacter/ExtraCharacter.h"
 #include "GameFramework/PlayerController.h"
 
+namespace
+{
+	const FName DefaultTargetKey(TEXT("TargetActor"));
+}
+
 UBTService_UpdateAITarget::UBTService_UpdateAITarget()
 {
 	NodeName = TEXT("Update AI Target");
@@ -18,7 +23,7 @@ UBTService_UpdateAITarget::UBTService_UpdateAITarget()
 	bCallTickOnSearchStart = true;
 
 	TargetActorKey.AddObjectFilter(this, GET_MEMBER_NAME_CHECKED(UBTService_UpdateAITarget, TargetActorKey), AActor::StaticClass());
-	TargetActorKey.SelectedKeyName = TEXT("TargetActor");
+	TargetActorKey.SelectedKeyName = DefaultTargetKey;
 }
 
 void UBTService_UpdateAITarget::InitializeFromAsset(UBehaviorTree& Asset)
@@ -39,11 +44,7 @@ void UBTService_UpdateAITarget::TickNode(UBehaviorTreeComponent& OwnerComp, uint
 	const AExtraAIController* AIController = Cast<AExtraAIController>(OwnerComp.GetAIOwner());
 	const AExtraCharacter* SelfCharacter = AIController ? Cast<AExtraCharacter>(AIController->GetPawn()) : nullptr;
 	UWorld* World = OwnerComp.GetWorld();
-	FName KeyName = TargetActorKey.SelectedKeyName;
-	if (KeyName == NAME_None)
-	{
-		KeyName = TEXT("TargetActor");
-	}
+	const FName KeyName = TargetActorKey.SelectedKeyName.IsNone() ? DefaultTargetKey : TargetActorKey.SelectedKeyName;
 	if (!BlackboardComp || !AIController || !SelfCharacter || !World)
 	{
 		return;

@@ -4,7 +4,6 @@
 #include "AIController.h"
 #include "ExtraAIController.generated.h"
 
-class AExtraCharacter;
 class UBehaviorTree;
 class UExtraAbilitySystemComponent;
 
@@ -42,7 +41,6 @@ protected:
 private:
 	void SyncPerceptionToBlackboard();
 	void SetMoveInputActive(bool bActive);
-	AExtraCharacter* GetControlledCharacter() const;
 	UExtraAbilitySystemComponent* GetControlledASC() const;
 
 	bool bPerceptionEnabled = true;
